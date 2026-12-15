@@ -6,3 +6,12 @@
 8X305/Verilog/obj_dir/
 *.o
 libasm/
+# MC14500 build products and generated files
+asm.exe
+obj_dir/
+__pycache__/
+MC14500/ASM/**/*.txt
+!MC14500/ASM/macros.txt
+MC14500/ASM/interp/gen/
+# test images that must be tracked although *.hex is ignored
+!MC14500/ASM/test_pgms/ram_preload_test.hex
