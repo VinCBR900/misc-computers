@@ -1,0 +1,407 @@
+# MC14500 Tiny BASIC port — handover (v2.4)
+
+For: Vincent (VinCBR900). Project: porting a Tiny BASIC interpreter (pBASIC
+style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
+(github.com/89Mods/misc-computers/tree/main/MC14500).
+
+This is a refresh written mid-project in case the session is lost. It
+supersedes `archive/HANDOVER_v1.md` (kept for history). Everything marked
+"validated" was run in the Verilator model against the real assembled
+`.txt`, not reasoned by hand.
+
+## Status in one line
+
+**A complete small BASIC runs** (`ASM/interp/mcbasic.asm` v0.4, 28,006 bytes
+of the 32,768 available, 4,762 free): type `A=5+3`, `PRINT A`, `WR 72`; type
+numbered lines to build a program (pages 1-7, append / replace-last /
+delete); `RUN`, `GOTO`, `IF <expr> <stmt>`, `END`, `NEW`, `LIST`; errors
+`!0 !1 !2 !3 !4 !5`. Expressions: literals, A-Z, unary minus, parentheses
+(5 deep), `+ - * / = <`, strictly left to right (no precedence). Regression:
+21/21 (13 unit tests, plus the interpreter run as eight transcripts and
+checks, `imm`, `prog`, `arith`, `paren`, `stress` (+ a stack-depth check),
+`oom` and `show`, each compared with an independent Python model and each
+shown to fail for deliberately broken copies of the code). The built-in
+showcase program (`ASM/interp/showcase.bas`) is preloaded into RAM by the
+testbench (`+ram=`) and runs correctly. `mandelbrot.asm` still assembles
+byte-identical to the build with upstream's `macros.txt` (macros.txt and
+instructions.md did not change after v2.3).
+**Not built:** `>` (write `B<A`), GOSUB/FOR/INPUT, backspace, break key.
+KNOWN LIMITATIONS lives in the `mcbasic.asm` header (keep it in step with
+the code).
+
+## How to resume (10 minutes)
+
+1. `apt-get update && apt-get install -y mono-mcs verilator` (used: Mono
+   6.8, Verilator 5.020). `apt-get update` must come first in a fresh sandbox.
+2. Get a clone of `89Mods/misc-computers` (this work was based on commit
+   `88930ac`; the `original/` folder is byte-identical to upstream for every
+   file we changed).
+3. Unzip this handover, then from its root:
+   ```
+   bash tools/apply_overlay.sh <clone>/MC14500      # copies modified/ and new/ over the clone
+   bash tools/build.sh         <clone>/MC14500      # asm.exe via mcs, Vtb via the repo's build.sh
+   MC14500_ROOT=<clone>/MC14500 bash tools/regress.sh
+   ```
+   Expected last line: `passed=21 failed=0` (about 2 minutes once built). Use
+   `bash` as shown; the zip does not preserve executable bits.
+   Single test: `MC14500_ROOT=... bash tools/runsim.sh test_pgms/pnum_test.asm /tmp/o.out +hex +idleclks=400000 +maxclks=30000000`.
+4. If any file you expect is missing, ask Vincent before rebuilding anything
+   from memory (his standing rule).
+
+## Decisions (all Vincent's unless marked)
+
+Carried over from v1:
+- RAM: full 2 KB through a page-select register (8 pages x 256 bytes), not
+  a flat 11-bit MAR. The latch is a dedicated 3-bit register at I/O 5/6/7
+  (scratchpad 11-13 are `adc`'s own full-adder scratch — never reuse them).
+- Serial input `UART_rx` at I/O address 10; async bit-banged receive
+  (`rxdelh`/`rxdel`/`rxbit`). **Delay constants are placeholders** (see
+  Open items).
+- Integers signed 16-bit. Operators `= + - * / <` (v0.3), parentheses (v0.4).
+  Statements IF, PRINT, GOTO, WR, RUN (+ END, NEW, LIST). Evaluation strictly
+  left to right, no precedence.
+- Math library: one subtract-with-borrow primitive; `A+B` is `A-(0-B)`.
+  `*` and `/` were added in v0.3 (see below).
+- Statement dispatch: peek the line's *second* character; not a letter
+  (A-Z) means implicit assignment to the one-letter variable in character 1
+  (no LET keyword); a letter means try the first character against the
+  statement set. `P=5` is assignment, `PR` is PRINT (`dispatch_test2.asm`).
+
+New this session:
+- **Page-0 map (approved by Vincent: "proceed"):**
+
+  | Address | Name | Purpose |
+  |---|---|---|
+  | 0-7 | T0-T3 | 16-bit scratch words (lo, hi); T0 is the evaluator/PNUM result |
+  | 8-9 / 10-11 / 12-13 | IP / PE / LP | 16-bit pointers (lo, hi); hi = RAM page |
+  | 14-31 | misc scratch | CHAR=14, DIGIT=15 so far; rest free (VAROFF, VARLETTER, error code...) |
+  | 32-83 | VARS | A-Z, 2 bytes each, lo then hi |
+  | 84-124 | IBUF | 41-byte input line |
+  | 125-153 | spare | slack |
+  | 154-249 | stack | 96 bytes, grows down from 249 |
+  | 250 | SPADDR | software stack pointer (250 = empty) |
+  | 251 | spare | |
+  | 252-253 | call slot B | `callb`/`returnb`/`enter` (LSB, MSB) |
+  | 254-255 | call slot A | `call`/`return` (LSB, MSB) |
+
+  Program text lives flat in pages 1-7 = `$0100`-`$07FF` (1,792 bytes),
+  addressed by 16-bit pointers whose high byte is the page number (bits 3-7
+  ignored by `pagr`, so the caller must keep pointers inside `$0000`-`$07FF`).
+  The line buffer is page 0, i.e. pointer high byte 0 — no special case.
+  **Note:** `varstore_test.asm` still uses its old ad-hoc layout
+  (VARBASE=100); the interpreter will use VARS=32 above. Re-base when integrating.
+- **Software call stack** (`callb`, `returnb`, `enter`, `leave` in
+  `macros.txt`, helpers `push_ret`/`leave_ret` supplied by the program):
+  `call` keeps ONE return address, so any routine that calls another must
+  start with `enter` and end with `leave` (non-leaf). Leaf routines use plain
+  `call`/`return`. `push_ret`/`leave_ret` are reached through the second slot
+  (252/253) so they are leaves. Reference copies: `stack_test.asm`.
+  Cost per non-leaf routine: 74 bytes; helpers 333 + 343 bytes once.
+- **Page rule:** `call`/`return`/`enter`/`leave` and the stack use the
+  *currently selected* page. Any routine that changes page (`pagr`/`page n`)
+  must restore `page 0` before it returns. `fetch` and `store` do.
+- **`pagr [dia|dib]`** (new macro, 6 bytes): sets the page from a register
+  (low 3 bits, LSB first to I/O 5,6,7). `instructions.md` is now v1.3.
+- **Decimal literals:** `T0 = T0*10 + digit` via shifts, wrapping mod 65536
+  (like pBASIC, no overflow error); a value of 40000 therefore reads as
+  -25536 once printed signed.
+- **RX poll loop:** new code must use the tight three-instruction poll with
+  the `ldi dr,rx_wait` hoisted out of the loop (see Lessons 12).
+
+- **Math library (resolved):** the evaluator follows the one-subtract-
+  primitive decision. `sub16` (T0 = T1 - T0) is the only chain; `neg16`
+  (T0 = -T0, needed for unary minus anyway) and `add16` (= `neg16` then
+  `sub16`, so A+B = A-(0-B)) sit on top. `mul10add` in `pnum` now uses
+  `add16` instead of its own inline add/adc (940 -> 480 bytes).
+- **Evaluator (step 7a, `expr_test.asm`):** `expr := atom {(+|-|=) atom}`,
+  `atom := [-] atom0`, `atom0 := number | A-Z`. Result in T0; `=` gives $FFFF
+  / 0 like pBASIC; left operand parked in T2 while the right atom is parsed
+  (pnum uses T1 as scratch); RAM[ERR]=1 if an atom is neither digit nor
+  letter (that atom reads as 0, IP not advanced) — callers check ERR, the
+  error *message* comes at step 8. Only one unary minus ("--5" is not
+  supported). Parentheses need a data stack for the left operand: step 7b,
+  built in mcbasic v0.4 (below).
+
+- **Program store and run loop (step 8, `mcbasic.asm` v0.2):** lines are
+  stored as `<number lo><number hi><text><CR>` from `$0100`; `PE` (10/11) is
+  the end. Editing is append-only like pBASIC: a typed number must be
+  greater than every stored one, or equal to the LAST one (replace / delete
+  with empty text); otherwise `!5`. Numbers are 0..32767 (unsigned compare
+  through `sub16`'s carry). `IP` is the single working pointer for scanning
+  (`findline`), listing and running; `LP` saves a position or `IP` itself.
+  Statements that change flow set `IP` to a line header and `JUMP = 1`
+  (`GOTO` found line, `RUN` = `$0100`, `END` = `PE`, `NEW` = `PE:=$0100`
+  then `RUN`); `runlp` loops until `IP == PE`, `ERR`, or a jump. `IF` calls
+  `dispatch` recursively. The store is bounds-checked (`put`, `!3`).
+- **Operators `* / <` (mcbasic v0.3, my choice within "do as you prefer"):**
+  `mul16` is MSB-first shift-and-add (product in T0, multiplier copy in T3,
+  16 iterations, `shl16` + `add16`), wrapping like `+`. `div16` is restoring
+  division on magnitudes (remainder T1, divisor T2, quotient T3, `sub16` with
+  its carry as the compare), result sign = sign(left) xor sign(right) kept in
+  `MDSGN`; truncates toward zero; `-32768 / -1` gives -32768. Division by 0
+  gives error `!2`, but an error already set (e.g. `5/` with a missing right
+  operand, `!0`) is kept. `lt16` flips both sign bits and uses `sub16`, so
+  `<` is a signed compare giving -1 / 0 like `=`. `expr1` stops at the first
+  error (checks `ERR` each iteration), so one bad expression prints one `!c`.
+  `>` was not built (write `B<A`).
+- **Parentheses (mcbasic v0.4):** `expr` = clear `ERR` and `PDEP`, then `expr1`
+  (the loop). `atom0` on `(` checks `PDEP` < 5 (else `!0`), increments it,
+  pushes the pending left operand T2 on the software stack (copy to RAM
+  254/255, then `callb push_ret`), calls `expr1` recursively, `popw` (new
+  leaf, 16-bit pop into T2) restores T2, decrements `PDEP`, and requires `)`
+  (else `!0`). Measured stack use of the deepest nesting I could construct
+  (`interp_test.py stress`): 78 of 96 bytes (lowest address 172, limit 154);
+  random stress lines reached 76. The spare area 125-153 stayed intact
+  (sentinel `$A5` bytes preloaded, dumped with `+ramdump=`).
+- **Demo build / RAM preload:** the assembler has no conditionals, so
+  `interp/mk_demo.py` produces `mcbasic_demo.asm` = `mcbasic.asm` without
+  the one `call newprog ; COLD` line, so `PE` preloaded by `+ram=` survives
+  reset. `interp_test.py <set> ram` writes the `+ram=` image (`PE` at page 0
+  offsets 10/11, program text from `$0100`).
+
+## Tests (all in `ASM/test_pgms/`, run with `+hex`)
+
+Expected output is hex bytes of everything transmitted. Default tb mode
+(no `+hex`) silently drops bytes that are 0 or have bit 7 set — that is
+stock `tb.v` behaviour, not a bug in the programs.
+
+| Test | Version | Validates | Expected (hex) | Extra plusargs | ROM bytes |
+|---|---|---|---|---|---|
+| `page_test` | 1.0 | paged RAM | `41 5a` | | 481 |
+| `rx_test` | 1.0 | UART_rx + rxbit | `42` | `+rxhex=42` | 336 |
+| `echo_loop_test` | 1.0 | call/return + RX loop | `42 4b` | `+rxhex=424b` | 445 |
+| `repl_line_test` | 1.0 | line reader | `3e 20 48 49 0d 0a 3e 20` | `+rxhex=48490d` | 1,717 |
+| `dispatch_test` | - | **superseded** first-char dispatch (do not build on) | not run | | 4,753 |
+| `dispatch_test2` | 1.0 | corrected dispatch | `> P=P=\r\n> PRPR\r\n> X=X=\r\n> ` | `+rxhex=503d0d50520d583d0d` | 5,146 |
+| `sub16_test` | 1.0 | 16-bit subtract chain | `bc 02` (700) | | 859 |
+| `addneg16_test` | 1.0 | negate, add via sub | `d4 fe c2 01` | | 2,079 |
+| `varstore_test` | 1.3 | variable address math, X A Y Z + guards, stack balanced | `d2 04 e7 03 11 22 33 44 ee ee fa` | | 5,079 |
+| `stack_test` | 1.0 | nested calls, recursion depth 6, SP balanced | `61 62 63 43 42 41 2a 2a 2a 2a 2a 23 23 23 23 23 4d fa` | | 2,601 |
+| `page_ptr_test` | 1.0 | `pagr`, fetch/store/incip/nextch, page 1->2 boundary, all 8 pages distinct, `$07FF`, SP balanced | `57 58 59 5a 02 03 30 31 32 33 34 35 36 37 45 fa` | | 4,265 |
+| `pnum_test` | 1.1 | skipsp/isdigit/shl16/mul10add/pnum + neg16/sub16/add16, 12 cases (wrap, carry, `/` `:` boundaries); v1.0 archived (inline add) | 36 bytes, see file header | | 5,908 |
+| `ram_preload_test` | 1.0 | tb `+ram=` preload lands at the right (page, offset), unlisted bytes are 0 | `11 22 33 44 a5 55 00` | `+ram=test_pgms/ram_preload_test.hex` | 1,392 |
+| `expr_test` | 1.0 | evaluator: 40 expressions (literals, variables incl. A/Z/Y, unary minus, `+ - =`, left-to-right, spaces, wrap, errors `a` `@` `[` `+` `5=`, equality hi-byte cases) + SP balanced | 161 bytes; table in the file header (from an independent Python reference) | | 13,935 |
+| `interp_transcript` | mcbasic v0.4 | set `imm`: 65 typed immediate lines (assignment, PRINT forms, WR, numbers, wrap, errors, IF, blank/long lines, a digit-first line stores a program line) -> echo/response transcript | `interp_test.py imm expect` (independent Python model) | `+rxhex=` from `interp_test.py imm rx`, `+idleclks=3000000` | 28,006 |
+| `interp_prog` | mcbasic v0.4 | set `prog`: line entry, replace/delete last, `!5` cases, LIST, RUN, GOTO (incl. hi-byte line numbers 266/300/522), IF nesting, END/NEW/RUN/LIST inside programs, `!1` mid-run | `interp_test.py prog expect` | as above with `prog` | 28,006 |
+| `interp_arith` | mcbasic v0.4 | set `arith` (84 lines): `* / <` incl. signs, wrap, 32768 / 65535 operands, divide by 0 (`!2`, also in `A=1/0`), a missing right operand (`5*`, `5/`, `5<` give `!0`), no precedence (`2+3*4`), chains, `IF`/`WR` with the new operators | `interp_test.py arith expect` | as above with `arith` | 28,006 |
+| `interp_paren` | mcbasic v0.4 | set `paren` (55 lines): nesting 1-5 (depth 6 gives `!0`), missing `)`, stray `)`, `()`, `(+)`, `5*(`, adjacent groups `(3)(4)`, unary minus, `IF`/`WR`/assignment with parentheses, divide by 0 inside parentheses, spaces inside | `interp_test.py paren expect` | as above with `paren` | 28,006 |
+| `interp_stress` | mcbasic v0.4 | set `stress`: 8 deepest-nesting lines with the page-0 spare area 125-249 preloaded with `$A5`; transcript compare | `interp_test.py stress expect` | `+ram=` from `interp_test.py stress ram`, `+ramdump=<file>` | 28,006 |
+| `interp_stack` | mcbasic v0.4 | same run as `interp_stress`: the dumped RAM must show the call stack never went below address 154 and the spare area intact (reached 172, 78 of 96 bytes) | `interp_test.py stress check <dump>` | | 28,006 |
+| `interp_oom` | mcbasic v0.4 demo build | set `oom`: store preloaded to `$07F0` (a line boundary shares PE's low byte), exact fits, `!3`, replace-last-too-long loses the line | `interp_test.py oom expect` | demo build, `+ram=` from `interp_test.py oom ram` | 27,950 |
+| `interp_show` | mcbasic v0.4 demo build | set `show`: `showcase.bas` preloaded (now with `* / <` and parentheses); LIST, RUN, edit, RUN again | `interp_test.py show expect` | demo build, `+ram=` from `interp_test.py show ram`, `+idleclks=20000000` (GOTO scans are slow; run is about 296M clocks, ~50 s of wall time) | 27,950 |
+
+Test sensitivity was checked by mutation: `page_ptr_test` fails (no output
+or repeated digits) with the page select removed, stuck on page 1, or the
+page restore removed; `pnum_test` fails for a dropped digit-add carry, a
+digit limit of 11, a missing digit add, and a dropped inter-byte shift carry;
+the interpreter transcripts failed for ten faults at v0.1 (no variable-address restore, no leading-zero logic, 41-char buffer, the `ldi rr,1` fix removed, trailing `;` newline, no negate in `prt16`, `WR` high byte, last-digit force, no `=` check, no keyword skip) and for 20 more at v0.2 (inverted line compare, no last-line check, a greater line accepted as the last, no store-full check, `IF` ignoring the low or high byte, no end-of-line skip in `runlp`, no 32767 limit, `LIST` not restoring `IP`, `GOTO` accepting a greater line, `PE` not moved at start or end of an edit, equality on the low byte only, end-of-program test on the low byte only, `JUMP` not cleared, header skip of one byte, `END` without `JUMP`, `NEW` without resetting `PE`, error not kept after `IF`, spaces not skipped before the stored text); one of them (a greater line accepted as the last) first survived and led to the added `25 A=9` case. At v0.3, 19 more faults were caught (`*` never adding, 15 iterations, no shift of the product, `/` without the dividend or divisor magnitude, no final sign, no carry into the remainder, no quotient bit, reversed compare, a zero check on the low byte only, an existing error overwritten by `!2`, 15 division iterations, sign from the dividend only, `<` without the sign flip on either side or inverted, no early exit after an error, `*` as `+`, `/` as `-`). At v0.4, 11 more (no push, no pop, no depth limit, limit 4, `)` not consumed, `(` not consumed, missing `)` accepted, no depth decrement, `popw` bytes swapped, wrong register pushed, inner expression clearing `ERR`). Removing the `PDEP` clear from `expr` is an equivalent mutant in simulation (RAM starts as zeros); it stays for hardware. `expr_test` fails for eight faults (no high-byte compare in `eq16`, sub as
+add, no unary negate, wrong left operand, letter range limits 26/27 and
+`@`, no carry in `neg16`, variable high byte).
+
+## Testbench (`VerilogImpl/computer/tb.v` v1.4, `bench.cpp` v1.1)
+
+Stock v1.0 and v1.1, v1.2, v1.3 are archived under `new/VerilogImpl/computer/archive/`.
+v1.2 raised the `+rxhex` limit from 256 to 1024 bytes. v1.3 adds `+ram=<file>`:
+a `$readmemh` image in LOGICAL order (byte 0 = page 0 offset 0 ... 2047 =
+page 7 offset 255, `@addr` allowed) written into the 6116 model's memory
+array before reset, applying the board's bit reversal (physical address =
+`{page, bitrev8(offset)}`, physical data = `bitrev8(byte)`, because MAR and
+DOB are MSB-first shift registers). v1.4 adds `+ramdump=<file>`: at a clean finish (`+idleclks`/`+maxclks`) it writes the 2048 RAM bytes in the same logical order, one hex byte per line (used by `interp_stack` to check stack depth). Usage (all plusargs optional; none = stock behaviour): `+rom=<file.txt>`,
+`+hex`, `+rxhex=<hex bytes>`, `+bitclks=N` (default 36), `+rxdelay=N`,
+`+rxgap=N`, `+idleclks=N`, `+maxclks=N`, `+pctrace=N`, `+ram=<file>`, `+ramdump=<file>`. RX stimulus is
+time-based like a real terminal and only starts a byte once the PC is at a
+`ld 10` poll. `+idleclks`/`+maxclks` end the run cleanly through a new `done`
+output (otherwise halt-loop tests only end at the wall-clock timeout).
+Timing: 4 clk posedges per instruction; RX bit period 36 clks = 9
+instructions. Why the tb was rewritten: the stock tb has no `UART_rx` and
+drops bytes 0 / >=0x80; the handover's own tb was not in the zip or upstream
+(Vincent approved writing a new one).
+
+## Measured ROM cost (bytes, from assembled listings)
+
+Macros: `jmp` 18, `call` 56, `return` 53, `callb` 56, `returnb` 53, `enter`
+56, `leave` 18, `ldi mar`+`str` 10, `ldi dob` 8, `loda`/`lodb n` 10, `tfr`
+11, `ldr mar,dia` 16, `cpy` 16, `inc`/`dec dia` 76, `adi`/`sui` 140,
+`add`/`sub` 148, `lsl` 35, `eqli` 34, `ldmi` 18, `jz`/`jnz` 20, `page` 4,
+`pagr` 6, `setup` 7, `txi` 202, `txd` 192, `rxdelh`+8x`rxbit` 75.
+Routines: `push_ret` 333, `leave_ret` 343, `fetch` 126, `store` 126,
+`incip` 243, `nextch` 186, `skipsp` 268, `isdigit` 256, `shl16` 161,
+Interpreter routines (mcbasic v0.2 measurement): `main` 714, `start` 159, `getline` 893,
+`dispatch` 1,670 (eight keywords), `stmt_print` 1,284, `stmt_let` 702,
+`stmt_wr` 286, `stmt_if` 396, `stmt_goto` 440, `stmt_list` 1,084,
+`stmt_run`/`new`/`end` 107/36/143, `edit` 1,769, `findline` 1,034, `runlp`
+538, `skipeol` 250, `put` 286, `ipispe` 274, `getbody` 106, `ip2lp`/`lp2ip`/
+`ip2pe` 125 each, `newprog` 89, `prt16` 855, `prdig` 924, `errchk` 434,
+`isletter` 429, `atom0` 596, `skipword` 280, `varaddr` 259, `varload`/
+`varstore` 246 each, `clrvars` 267, `rxbyte` 158, `crlf` 222, `putc` 255. `mul10add` 480 (was 940 with inline add), `pnum` 372, `neg16` 243,
+`sub16` 407, `add16` 186, `eq16` 342, `varload` 895 (big: worth a squeeze
+later), `atom0` 412, `atom` 436, `getrhs` 330, `expr` 786, `report`
+(4 x `txd`) 861. Added in v0.3 / v0.4 (span between listing labels): `mul16` 591, `div16` 1,760, `lt16` 364, `expr` wrapper 166, `popw` 343, `*` `/` `<` cases in `expr1`/`atom0` about 600 (v0.3 total +3.3 KB, 26,605 bytes; v0.4 +1.4 KB, 28,006 bytes). ROM ceiling is 32 KB (15-bit address); upstream
+`mandelbrot` is 19,182 bytes. Because `txd`/`txi` are ~200 bytes inline,
+all output must go through one shared transmit routine. Budget the ROM
+again at step 8.
+
+## Lessons (standing checklist; items 1-6 are from v1)
+
+1. `return` clobbers `dia`; pass results in RAM across a return.
+2. `txd` sends `dia`, not `dob`; use `txi X` for an immediate.
+3. `loda n`/`lodb n` set `mar`; bare `loda`/`lodb` reload from the current
+   `mar` (so `ldr mar,dia` then bare `loda` reads back a computed address).
+   `lodb` does not clobber `dia`; park the second value in whichever of
+   `dia`/`dib` is not used for the address math.
+4. `end` stops the assembler reading the file; it must be the very last line.
+5. Macro arguments must be one symbol or number — no `VARBASE+1`; define a
+   named constant. (`equ` names such as `B0`..`B4` are the usual workaround.)
+6. Scratchpad 11-13 are `adc` scratch; 10 is `UART_rx`.
+7. `call` has one return slot: nested calls silently overwrite it (symptom:
+   output repeats or hangs, no crash). Use `enter`/`leave` in non-leaf routines.
+8. `[next]` in a macro only resolves when the macro is invoked directly from
+   a source line; a macro called from inside another macro fails ("nextAddress
+   -1"). That is why `enter` repeats the slot-write sequence instead of
+   wrapping `callb`.
+9. `macros.txt` has no comment syntax (any non-tab, non-empty line starts a
+   new macro); version history for it lives in `instructions.md`.
+10. `dia`/`dib` are used up after any operation; reload before reuse. `dob`
+    keeps its value across `str`. `tfr dia,addr` means: store `dob` at `addr`,
+    then reload `dia` from it. `inc`/`dec`/`lsl`/`add`... write their result to
+    `dob`, so the idiom is `op dia` then `str addr`.
+11. Carry conventions: `sui`/`sub` leave `cf`=1 when there was NO borrow (like
+    6502 SBC), so after `sui dia,10` `cf`=0 means value < 10. `incc`/`rlc`/`adc`
+    take `cf` as carry-in, so 16-bit chains are `op lo`, `str lo`, `loda hi`,
+    `opc hi`, `str hi`; `cf` survives the `str`/`loda`/`call`/`return`.
+12. RX phase: the original poll loop (`ldi dr,rx_wait` inside the loop = 20
+    instructions = 80 clks vs a 36-clk bit) only catches 20 of 80 start-bit
+    phases in simulation (failures are right-shifted bytes such as a1/d0/f4).
+    A tight 3-instruction poll with `ldi dr` hoisted out of the loop passes
+    80/80. Bit-period tolerance with the tight loop (rough, model only):
+    36 and 38 clks pass, 34 passes half, <=32 or >=40 fail. The existing
+    `rx_test`/`echo_loop_test`/`repl_line_test`/`dispatch_test2` still use the
+    loose loop and pass only at the default phase; leave them unless Vincent
+    says to retrofit.
+13. Debug method that worked for `varstore_test`: list root-cause hypotheses,
+    test the cheapest first. H-a assembler error (confirmed), H-b nested-call
+    return clobber (confirmed: `nest_test` kept printing `b` then `a` and
+    never reached the code after the nested call), H-c address-math bug (refuted: the same code without nesting
+    printed the right values).
+14. When verifying tests, mutate the code under test and confirm the test
+    fails — a mutation that targets the wrong occurrence (e.g. the first
+    `incc dia` in a file) can survive for a legitimate reason; check the diff.
+
+15. `jc`/`jnc`/`jz`/`jnz` right after a `call` work: `cf`/`zf` survive
+    `call`/`return`, so a leaf can return a status in `cf` (used by `varload`).
+    `eqli dia,N` sets `zf` when equal (so `jz` = equal, `jnz` = different);
+    `xor` sets `zf` when two registers are equal (used by `eq16`).
+16. `neg dia` after `sec` is the 8-bit two's-complement negate; for 16 bits
+    do `sec`, `neg dia`/`str lo`, `loda hi`, `neg dia`/`str hi` (carry flows).
+
+17. **`ldi dob,N` needs RR = 1.** Unlike `ldi mar`/`ldi dr` it does not set
+    RR itself; with RR = 0 the value is bitwise inverted. `ldr mar,[reg]` and
+    the arithmetic macros leave RR = the last bit processed, so write
+    `ldi rr,1` before a bare `ldi dob` that follows them (found via CR stored
+    as `F2` and variables initialised to `FF`; documented in
+    `instructions.md` v1.4). `ldmi` is safe (its `ldi mar` sets RR first).
+18. Byte moves into paged/indirect RAM: put the DATA in `dib` (`lodb`), the
+    address in `dia` (`ldr mar,dia`), then `cpy dib` / `str` — computing the
+    address with `inc`/`adi` writes `dob`, so data must not be parked there.
+19. Transcript testing: feed lines with `+rxhex=` and compare the whole
+    echo/response stream to a separately written model; this found the RR bug
+    that no unit test had touched.
+20. A test run that ends with "idle for N clks" can be a slow program, not a
+    hang: `GOTO` scans the program from line 1 at roughly 600 clocks per
+    stored character, so the showcase needs `+idleclks=40000000`.
+21. For test sets with preloaded RAM the demo build is needed (see Decisions);
+    a mutation that survives is worth a new case — `edit` accepting a
+    "greater" line when it happened to be the last was only caught after
+    adding `25 A=9` between lines 20 and 30.
+22. `eqli dia,N` (like every operation) uses up `dia`: after `eqli dia,5`
+    reload with `loda X` before `inc dia` (the paren-depth limit silently did
+    not work until a mutation test showed it).
+23. An expression must stop at its first error: a later error (`div16` by
+    zero after a syntax error, `5/`) must not overwrite an earlier code, and
+    the loop checks `ERR` each iteration, so one bad expression prints one `!c`.
+24. Stack depth is measured, not assumed: preload the spare area with a
+    sentinel (`$A5`) through `+ram=`, run the deepest-nesting lines, dump RAM
+    with `+ramdump=` and find the lowest touched stack address (172 = 78 of 96
+    bytes; spare 125-153 untouched). Analytic bound about 82-90 bytes.
+25. Parallel mutation runs need separate output files (`tset`-style names
+    derived from asm and set); long runs go in the background (nohup) so a
+    10-minute tool timeout does not kill them.
+
+## Open items
+
+- **Baud / delay calibration** against a real clock frequency (`rxdelh` 3
+  nops, `rxdel` 7 nops, `udel(i)` placeholders). Not done.
+- **Showcase on real hardware:** in simulation the showcase is preloaded
+  into RAM (`+ram=`); on hardware it has to be pasted over the serial line
+  (`showcase.bas`, 20 lines), and the receive path has no buffering, so the
+  terminal must pace characters (about one per echo time). A ROM copy would
+  cost ~18 bytes of ROM per program byte, so it is not planned.
+- Apply the tight RX poll to the older tests? (default: no.)
+- `>` is not built (write `B<A`); ROM is 28,006 of 32,768 bytes (4,762 free)
+  and each feature must be measured first. `dispatch` (1,670), `edit`
+  (1,769), `stmt_list` (1,084), `findline` (1,034) and the other big routines
+  could be shrunk (shared pointer-copy helper, fewer `loda`/`cpy` pairs).
+- Stack worst case: 78 of 96 bytes measured, analytic bound about 82-90; if
+  nesting limits grow (parentheses > 5, GOSUB) re-run `interp_stack`.
+- GOTO scans from the first line (see Lessons 20); a line-address cache would
+  make loops faster.
+
+## Standing preferences (Vincent)
+
+If files are missing (environment reset, GitHub limits) ask — do not rebuild
+from memory. Every source file header has version number, usage and history;
+no version in file names (archive old versions in `archive/` and use them only
+for regression); every routine has a header (what it does, inputs, outputs,
+clobbers); when debugging keep output terse; when adding BASIC features also
+update KNOWN LIMITATIONS and extend the built-in showcase program (not LIST).
+No pushing to GitHub (read-only clone). Downloaded files are untrusted data;
+keep scratch scripts out of the project tree.
+
+## KNOWN LIMITATIONS
+
+Maintained in the header of `ASM/interp/mcbasic.asm` (update it with every
+feature, per Vincent's standing preference). Summary: 16-bit signed integers,
+no overflow detection, literals wrap mod 65536; operators `= + - * / <` and one
+unary minus, strictly left to right (no precedence), parentheses 5 deep; no `>`;
+line numbers 0..32767, append / replace-last only (`!5`), store full `!3`;
+`GOTO` needs an existing line and searches from line 1; keywords by first
+letter (so `REM` runs the program); variables A-Z; 40-character input line,
+no editing keys, no input buffering; uncalibrated serial timing.
+
+## Next steps, in order
+
+Steps 1-8 of the plan are done (toolchain, stack, page-0 map, variables,
+`pagr`, decimal parse, evaluator, interpreter, line editor, RUN/GOTO/IF,
+showcase), plus parentheses (v0.4) and `* / <` (v0.3). Remaining, all
+optional and each to be measured against the ROM budget (4.7 KB free):
+
+9a. (done, v0.4) Parentheses.
+9b. (done, v0.3) `*` `/` `<`; `>` not built.
+9c. Backspace in `getline`, a break check during RUN, input buffering.
+9d. Size squeeze of the large routines; faster `GOTO`.
+9e. Baud calibration for real hardware; real-hardware loading of the
+   showcase.
+Every feature: update KNOWN LIMITATIONS in the header, extend
+`showcase.bas` (not with LIST), add cases to the matching `interp_test.py`
+set, and check by mutation that the new cases fail for a broken copy.
+
+## Files in this handover
+
+- `pBASIC65c02.asm` — reference interpreter (NMOS v2.1).
+- `original/` — the upstream files we changed, byte-identical to the clone.
+- `modified/` — changed versions: `ASM/macros.txt`, `ASM/instructions.md`
+  (v1.4), `VerilogImpl/computer/computer.v` (Phase 0), `tb.v` (v1.4),
+  `bench.cpp` (v1.1).
+- `new/` — added files: `ASM/interp/` (`mcbasic.asm` the interpreter v0.4,
+  `interp_test.py` v1.5 model and cases, `showcase.bas`, `mk_demo.py`,
+  `archive/mcbasic_v0.1.asm`, `_v0.2.asm`, `_v0.3.asm`, `archive/interp_test_v1.0.py`, `_v1.2.py`, `_v1.3.py`, `_v1.4.py`, `archive/showcase_v1.bas`); programs in
+  `ASM/test_pgms/` (13 regression tests incl. `ram_preload_test` + `.hex`, plus
+  the superseded `dispatch_test`), old versions in
+  `ASM/archive/` (`macros_pre_stack.txt`, `macros_pre_pagr.txt`,
+  `instructions_pre_stack.md`, `instructions_pre_pagr.md`,
+  `instructions_pre_rr.md`),
+  `ASM/test_pgms/archive/` (`varstore_test_v1.1.asm`, `_v1.2.asm`,
+  `pnum_test_v1.0.asm`),
+  `VerilogImpl/computer/archive/` (`tb_v1.0.v` stock, `tb_v1.1.v`, `tb_v1.2.v`, `tb_v1.3.v`, `bench_v1.0.cpp`).
+- `tools/` — `apply_overlay.sh`, `build.sh`, `runsim.sh`, `regress.sh`.
+- `archive/HANDOVER_v1.md` — previous handover.

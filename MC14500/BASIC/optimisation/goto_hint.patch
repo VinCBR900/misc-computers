@@ -1,0 +1,82 @@
+--- a/ASM/interp/mcbasic.asm
++++ b/ASM/interp/mcbasic.asm
+@@ -131,6 +131,11 @@
+ MDSGN equ 28
+ MDCNT equ 29
+ PDEP equ 30
++HV equ 125              ; GOTO cache: valid flag (0 = start from line 1)
++HNLO equ 126             ; GOTO cache: cached line number
++HNHI equ 127
++HPLO equ 128             ; GOTO cache: address of that line's header
++HPHI equ 129
+ VARS equ 32
+ VAREND equ 84
+ IBUF equ 84
+@@ -872,6 +877,31 @@
+ ; Clobbers: T0, T1, CHAR, LP, everything fetch/incip/sub16 clobber
+ findline:
+ 	enter
++	loda HV
++	eqli dia,0
++	jz fl_top
++	loda T2LO
++	cpy dia
++	str T1LO
++	loda T2HI
++	cpy dia
++	str T1HI
++	loda HNLO
++	cpy dia
++	str T0LO
++	loda HNHI
++	cpy dia
++	str T0HI
++	call sub16           ; T0 = wanted - cached, cf = 1 if wanted >= cached
++	jnc fl_top
++	loda HPLO
++	cpy dia
++	str IPLO
++	loda HPHI
++	cpy dia
++	str IPHI
++	jmp fl_lp
++fl_top:
+ 	ldmi IPLO,0
+ 	ldmi IPHI,1
+ fl_lp:
+@@ -951,6 +981,7 @@
+ 	jnc ed_e5            ; not the last line
+ 	call lp2ip           ; IP = start of the last line
+ ed_wr:
++	ldmi HV,0
+ 	call ip2pe           ; PE = start of the new line (old last line gone)
+ 	call getbody
+ 	loda CHAR
+@@ -1056,6 +1087,19 @@
+ 	leave
+ go_ok:
+ 	ldmi JUMP,1
++	ldmi HV,1
++	loda T2LO
++	cpy dia
++	str HNLO
++	loda T2HI
++	cpy dia
++	str HNHI
++	loda IPLO
++	cpy dia
++	str HPLO
++	loda IPHI
++	cpy dia
++	str HPHI
+ go_end:
+ 	leave
+ 
+@@ -1064,6 +1108,7 @@
+ ; stmt_end -- leaf. END: IP = PE, JUMP = 1 (the run loop sees the end).
+ ; Clobbers: dr, dia, dob, mar, rr, RAM[254/255]
+ stmt_new:
++	ldmi HV,0
+ 	ldmi PELO,0
+ 	ldmi PEHI,1
+ stmt_run:
