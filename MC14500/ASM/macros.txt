@@ -98,6 +98,25 @@ udel
 	nop
 	nop
 
+rxdel
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
+
+rxdelh
+	nop
+	nop
+	nop
+
+rxbit
+	rxdel
+	ld 10
+	sto dob
+
 txi $d
 	ldi rr,1
 	sti 0,15
@@ -1478,6 +1497,12 @@ sub
 	stoc cf
 	suc
 
+page $a
+	ldi rr,1
+	sti $a.0,5
+	sti $a.1,6
+	sti $a.2,7
+
 cpy [inreg]
 	ld [inreg]
 	sto dob
@@ -1834,3 +1859,67 @@ inc_nc [inreg]
 	ld 12
 	and 13
 	sto 12
+
+callb $a
+	ldi rr,1
+	sti [next].15,dob
+	sti [next].14,dob
+	sti [next].13,dob
+	sti [next].12,dob
+	sti [next].11,dob
+	sti [next].10,dob
+	sti [next].9,dob
+	sti [next].8,dob
+	ldi mar,253
+	str
+	ldi rr,1
+	sti [next].7,dob
+	sti [next].6,dob
+	sti [next].5,dob
+	sti [next].4,dob
+	sti [next].3,dob
+	sti [next].2,dob
+	sti [next].1,dob
+	sti [next].0,dob
+	ldi mar,252
+	str
+	jmp $a
+
+returnb
+	return 253,252
+
+enter
+	ldi rr,1
+	sti [next].15,dob
+	sti [next].14,dob
+	sti [next].13,dob
+	sti [next].12,dob
+	sti [next].11,dob
+	sti [next].10,dob
+	sti [next].9,dob
+	sti [next].8,dob
+	ldi mar,253
+	str
+	ldi rr,1
+	sti [next].7,dob
+	sti [next].6,dob
+	sti [next].5,dob
+	sti [next].4,dob
+	sti [next].3,dob
+	sti [next].2,dob
+	sti [next].1,dob
+	sti [next].0,dob
+	ldi mar,252
+	str
+	jmp push_ret
+
+leave
+	jmp leave_ret
+
+pagr [inreg]
+	ld [inreg]
+	sto 5
+	ld [inreg]
+	sto 6
+	ld [inreg]
+	sto 7

@@ -1,3 +1,30 @@
+# Macro / ISA documentation -- v1.4
+
+## Changelog
+- v1.4 (this revision): documentation only, no macro changed: `ldi dob,[imm]`
+  requires RR = 1 on entry (see `ldi`). Found when the interpreter stored
+  CR as `F2` and variables as `FF` after `ldr mar,dia`. Previous text archived
+  as `archive/instructions_pre_rr.md`.
+- v1.3: added `pagr [reg]`, a register-driven page select
+  (see after `page [page]`). No existing macro changed. `macros.txt` before
+  this revision is archived as `archive/macros_pre_pagr.txt`.
+  Validated by `test_pgms/page_ptr_test.asm`.
+- v1.2: added a software call stack so routines can nest and
+  recurse: `callb [addr]`, `returnb`, `enter`, `leave` (see "Software call
+  stack" below, after `return`). No existing macro changed. `macros.txt`
+  before this revision is archived as `archive/macros_pre_stack.txt`.
+  `enter` expands the call-slot write inline instead of wrapping `callb`
+  because the assembler only resolves `[next]` for macros invoked directly
+  from a source line (a nested macro gets nextAddress -1 and fails).
+- v1.1: added `page [page]` (RAM page-select, see Registers)
+  and `rxdelh` / `rxdel` / `rxbit` (async serial receive primitives, see
+  the serial I/O section below). Changes by Vincent, for the MC14500 Tiny
+  BASIC port. `macros.txt` itself can't hold a comment header -- its parser
+  treats any non-tab-indented, non-empty line as the start of a new macro
+  definition -- so version history for the macro set is tracked here
+  instead.
+- v1.0: original 89Mods documentation.
+
 # Registers
 
 To make processing of 8-bit words possible, several 8-bit wide shift-registers exist in this MC14500 computer. Accessing them will shift in or out data one bit at a time, LSB first, allowing for bit-serial processing of data. These are:
@@ -13,7 +40,25 @@ There are also two flags "registers", which are actually locations in the 8-bit 
 `zf` - Zero Flag
 `cf` - Carry Flag
 
-Most of these registers act as a way to access data in the 256-byte RAM. The mar holds an address to use during load and store instructions. dia and dib are used to hold data read from RAM before processing, and dob is used to buffer data before being written into RAM. All store instructions implicitly use mar and dob as the address and value for the operation.
+Most of these registers act as a way to access data in RAM, which as of v1.1 is a full 2KB, addressed as 8 pages of 256 bytes each (see `page` below) -- previously only the first 256-byte page was wired up. The mar holds an address *within the currently-selected page* to use during load and store instructions. dia and dib are used to hold data read from RAM before processing, and dob is used to buffer data before being written into RAM. All store instructions implicitly use mar and dob as the address and value for the operation.
+
+## page [page]
+
+Selects which 256-byte page of RAM subsequent mar-based instructions (`loda`, `lodb`, `str`, `ldmi`, `ldr mar,[reg]`, etc.) address. Takes effect immediately and stays selected until the next `page` call; defaults to page 0 on reset. Backed by a dedicated 3-bit latch (not the scratchpad -- addresses 11-13 looked spare but are actually the `adc` macro's own full-adder scratch bits, confirmed by simulation to corrupt RAM addressing if reused this way), written via I/O addresses 5, 6 and 7.
+
+Valid pages: 0-7
+
+Example: `page 1`
+
+## pagr [reg]
+
+Like `page`, but the page number comes from a register at run time: `reg` is `dia` or `dib`, and its low 3 bits (bit 0 first) are shifted out into the page latch (I/O addresses 5, 6 and 7); bits 3-7 are ignored. It expands to `ld reg` / `sto 5` / `ld reg` / `sto 6` / `ld reg` / `sto 7` (6 bytes; `page` is 4). The register is left used up like after any other read, so reload it before reusing the value.
+
+Example: `loda IPHI` / `lodb IPLO` / `pagr dia` / `ldr mar,dib` / `loda`  -- loads the byte at 16-bit pointer {IPHI,IPLO}; a pointer's high byte is its page number.
+
+Page rule (see also the software call stack section): `pagr` makes page 0 unreachable, and `call`/`return`/`enter`/`leave` and the stack use the *current* page. Restore with `page 0` before any of them. Reference helpers are in `test_pgms/page_ptr_test.asm`: `fetch` and `store` (126 bytes each, leaves), `incip` (16-bit increment with carry, 243 bytes) and `nextch` (fetch then increment, a non-leaf, 186 bytes).
+
+Overwrites registers: none apart from rr; the source register (`dia`/`dib`) is consumed. The reference helpers additionally use dia, dib, mar, dob and (`incip` only) cf and zf.
 
 Most instructions will write their result into dob, though mar is also a possible destination.
 
@@ -32,6 +77,8 @@ Loads immediate value into specified register. Immediate value is 8-bits wide, u
 Valid Registers: dr, mar, dob
 
 Example: `ldi mar,66`
+
+**Caution -- RR must be 1 for `ldi dob`.** The macros `ldi dr` and `ldi mar` begin by setting RR = 1, but `ldi dob` does not: it is eight `sti` instructions, and `sti` writes RR (for a 1 bit) or its complement (for a 0 bit) to the register. If RR happens to be 0, the value comes out bitwise inverted (`ldi dob,0x0D` stores `0xF2`). `ldi mar,..` / `ldmi` first, or `loda`/`lodb`, leave RR = 1, which is why most code is fine; but `ldr mar,[reg]` and the arithmetic macros leave RR = the last bit processed. Write `ldi rr,1` before a bare `ldi dob` that follows them.
 
 ## ldmi [addr],[imm]
 
@@ -63,6 +110,34 @@ Transmits contents of dia over the serial port.
 
 Uses up registers: dia
 
+## rxdelh / rxdel / rxbit
+
+Receive primitives for the new UART_rx input (I/O address 10), added in v1.1. There is no raw receive instruction -- these are the building blocks; the start-bit wait loop itself has to be written in the calling program, not a macro, because macro bodies can't contain labels or backward branches (see `rx_test.asm` for a worked example: it polls address 10 in a loop, then on detecting a low start bit calls `rxdelh` once followed by `rxbit` eight times, landing the assembled byte in dob).
+
+`rxdelh` is a half-bit-period delay (for landing mid-start-bit before the first sample); `rxdel` is a full-bit-period delay, used inside `rxbit`, which delays then samples one bit from address 10 into dob. Call `rxbit` 8 times in a row to receive one byte, LSB first, same convention as `ldi dob,[imm]`.
+
+NOTE: `rxdelh` (3 nop) and `rxdel` (7 nop, matching `udel`'s count for TX/RX symmetry) are placeholder delay counts. They have not been calibrated against a real target clock frequency -- do that before trusting real-hardware timing. Validated logically correct in simulation against an event-timed testbench stimulus (not included here, since it hardcodes test-specific timing assumptions).
+
+Uses up registers: dob is overwritten bit by bit; previous contents lost.
+
+Example:
+```
+rx_wait:
+	ldi dr,rx_wait
+	ld 10
+	skz
+	jmp
+	rxdelh
+	rxbit
+	rxbit
+	rxbit
+	rxbit
+	rxbit
+	rxbit
+	rxbit
+	rxbit
+```
+
 ## tfr [reg],{addr}
 
 Copies value in dob to either dia or dib by storing it in memory at [mar], then immediately loading it again. Specifying an address overwrites [mar] beforehand.
@@ -88,6 +163,25 @@ Returns to subroutine callee by reading a return address from the specified addr
 Overwrites registers: mar, dia
 
 Example: `return`
+
+## Software call stack: callb [addr] / returnb / enter / leave
+
+`call` keeps a single return address (RAM 254/255), so a routine that makes a call of its own overwrites the address it must return to. These four macros fix that without changing `call`/`return`:
+
+- `callb [addr]` -- like `call`, but saves the return address in a second slot, RAM 253 (MSB) / 252 (LSB).
+- `returnb` -- like `return`, but through that second slot (`return 253,252`).
+- `enter` -- first instruction of every *non-leaf* routine (one that executes `call`). Saves the following instruction's address in slot B and jumps to the program-supplied helper `push_ret`, which pushes RAM[255:254] onto a descending software stack and finishes with `returnb`.
+- `leave` -- last instruction of a non-leaf routine, replacing `return`. Jumps to the program-supplied helper `leave_ret`, which pops the saved address back into RAM[255:254] and executes `return`.
+
+The program must supply `push_ret` and `leave_ret` (reference implementations are in `test_pgms/stack_test.asm`) and a stack-pointer byte in RAM (the test uses address 250, initialised to 250; first push lands at 249). Helpers must be leaves: they use slot B only. Leaf routines keep using plain `call`/`return`. Non-leaf routines may call anything, including themselves, to a depth limited only by free RAM below the stack pointer.
+
+Page rule: all of the slots and the stack live on the currently selected page (the RAM address is {page, mar}), so any code that changes page must restore page 0 before `call`, `return`, `enter` or `leave`.
+
+Overwrites registers (macros themselves): mar, dob, dr. The helpers additionally use dia, dib, cf and zf.
+
+Cost (assembled bytes, measured): `callb` 56, `enter` 56, `leave` 18, `returnb` 53, so each non-leaf routine pays 74 bytes; the helpers are one-off, `push_ret` 333 and `leave_ret` 343 (about 676 together).
+
+Example: `a_routine:` / `enter` / `call something` / `leave`
 
 ## jmp {addr}
 

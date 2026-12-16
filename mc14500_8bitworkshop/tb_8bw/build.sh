@@ -1,0 +1,22 @@
+#!/bin/bash
+# ============================================================================
+# build.sh (tb_8bw) -- v1.2
+#
+# Builds the plain-Verilator model of the 8bitworkshop top level
+# (sim_top, a wrapper of mc14500_top) together with sim_8bw.cpp. Usage: bash build.sh
+# Output: obj_dir/Vsim_top. Run it from the mc14500_8bitworkshop folder (the ROM
+# image mcbasic.hex is read from the current directory).
+# No --timing and no -D defines on purpose: that is closest to what the
+# 8bitworkshop IDE compiles.
+#
+# HISTORY
+#   v1.0 -- first version.
+#   v1.1 -- top module is sim_top (wrapper with debug outputs); no --public-flat-rw.
+#   v1.2 -- comments: project folder moved to the repo root.
+# ============================================================================
+set -e
+cd "$(dirname "$0")"
+verilator $VFLAGS -Wno-fatal -Wno-lint -Wno-style --top-module sim_top \
+  -Mdir ${OBJ:-obj_dir} -I.. -cc -exe --build -j 4 \
+  sim_8bw.cpp sim_top.v ../mc14500_top.v 2>&1 | grep -v "^%Warning" | tail -20
+echo "built: $(pwd)/${OBJ:-obj_dir}/Vsim_top"

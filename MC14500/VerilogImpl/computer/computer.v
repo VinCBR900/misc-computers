@@ -1,10 +1,78 @@
 `default_nettype none
 
+/*
+ * ============================================================================
+ * MC14500 "computer" top-level (discrete 74xx TTL logic model) -- v1.2
+ *
+ * Originally from 89Mods/misc-computers (MIT licensed),
+ * MC14500/VerilogImpl/computer/computer.v.
+ *
+ * DESCRIPTION
+ *   Gate-level model of the full 74xx-TTL computer built around a single
+ *   MC14500 1-bit ICU: program counter / ROM interface, the mar/dob/dia/dib
+ *   "registers" (bit-serial shift registers), the 8-bit addressable
+ *   scratchpad, and the external HY6116A data RAM.
+ *
+ * CHANGES IN v1.2 (this revision):
+ *   - Glitch-free DIA/DIB parallel-load strobes. The hc165 load pins
+ *     (DIA_plb, DIB_plb) were NAND(CLK2_b, FLAG_O, decode(IO_addr)). FLAG_O
+ *     (from the ICU instruction register) and IO_addr (from U_x, hc175) both
+ *     change on the same CLK1 rising edge while CLK2_b is still high, so a
+ *     "NOPO n" that follows an instruction with a different address could
+ *     pulse the OLD address's load pin (for example `sto 1` then `nopo 2`
+ *     pulsed DIA's load pin). With real parts that is a race between two
+ *     propagation paths; zero-delay simulators with a different evaluation
+ *     order than Verilator 5 (the 8bitworkshop IDE) hit it and load DIA with
+ *     stale RAM data. The strobe is now gated with S0_win = CLK2_b & CLK1_b
+ *     (high only in phase S0, after the decode has been stable for three
+ *     phases, closing as CLK1 rises). It uses the spare AND gate U26-1 of the
+ *     existing 74HC08 (no new package). The load itself is unchanged: the
+ *     old pulses in S1 and S0 loaded the same data, the S0 pulse is the one
+ *     that remains.
+ *     (74HC08 pin numbers, for a schematic or build: U26 pins 4/5 =
+ *     CLK2_b/CLK1_b, pin 6 = S0_win, wired to U26 pin 2 and U5 pin 12 in
+ *     place of CLK2_b. The KiCad files in this repo are not updated.)
+ *
+ * CHANGES IN v1.1:
+ *   - RAM expanded from 256B to the full 2KB the HY6116A actually has, via
+ *     a new dedicated 3-bit page-select latch (U_page), OR'd onto MAR as
+ *     the RAM's top 3 address lines instead of being tied low. Written via
+ *     I/O addresses 5, 6, 7 -- previously-unconnected outputs (IO_mux[5:7])
+ *     of the existing low-bank decoder (U15). NOTE: an earlier version of
+ *     this change reused scratchpad bits 3-5 (addresses 11-13) instead --
+ *     DO NOT do that, they are the `adc` macro's internal full-adder
+ *     scratch bits, confirmed by simulation to corrupt RAM addressing
+ *     during ordinary arithmetic. See macros.txt: `page $a`. MAR itself,
+ *     and every macro that uses it (ldi mar, str, loda, lodb, ldmi,
+ *     ldr mar,[reg]), is unchanged -- a page is selected explicitly, then
+ *     addressed exactly as before.
+ *   - Added UART_rx, an async serial input pin, for receiving a byte from
+ *     an external host (keyboard/terminal). Wired into the scratchpad read
+ *     mux at I/O address 10 (scratchpad bit 2), replacing that channel's
+ *     previous read-back-of-what-was-written behaviour with a live read of
+ *     the external pin. See macros.txt: `rxdelh`, `rxdel`, `rxbit`.
+ *     NOTE: the bit-period delay macros (`rxdelh`/`rxdel`) use placeholder
+ *     NOP counts and have not been calibrated against a real target clock
+ *     frequency -- see accompanying notes.
+ *
+ * HISTORY
+ *   v1.2  -- glitch-free DIA/DIB load strobes (see CHANGES IN v1.2); verified
+ *            by the 22-program regression and by running the interpreter on
+ *            the 8bitworkshop IDE's own simulator.
+ *   v1.0  -- original 89Mods design (256B RAM, TX-only serial)
+ *   v1.1  -- page-select RAM + UART_rx, for Vincent's
+ *            MC14500 Tiny BASIC port. Regression-tested in simulation
+ *            against the original mandelbrot.asm ROM image (unchanged
+ *            output) plus a new rx_test.asm exercising both additions.
+ * ============================================================================
+ */
+
 module computer (
 	output [14:0] rom_addr,
 	input [7:0] rom_val,
 	output UART_tx,
 	output UART_clk,
+	input UART_rx,
 	input rst,
 	input clk
 );
@@ -182,6 +250,7 @@ hc00 U4(
 	.Y3(U4D_11)
 );
 
+wire S0_win; // CLK2_b & CLK1_b: phase S0 only (see CHANGES IN v1.2)
 wire mar_clk;
 wire dob_clk;
 hc08 U5(
@@ -194,7 +263,7 @@ hc08 U5(
 	.A2(WR_GATE),
 	.B2(Y2),
 	.Y2(dob_clk),
-	.A3(CLK2_b),
+	.A3(S0_win),
 	.B3(FLAG_O),
 	.Y3(U5D_11)
 );
@@ -219,10 +288,11 @@ hc00 U25(
 
 hc08 U26(
 	.A0(FLAG_O),
-	.B0(CLK2_b),
+	.B0(S0_win),
 	.Y0(U26A_3),
-	.A1(1'b0),
-	.B1(1'b0),
+	.A1(CLK2_b),
+	.B1(CLK1_b),
+	.Y1(S0_win),
 	.A2(1'b0),
 	.B2(1'b0),
 	.A3(U5D_11),
@@ -323,7 +393,46 @@ hc4051 U20(
 	.Eb(U4C_8),
 	.S(IO_addr[2:0]),
 	.A_out(DATA),
-	.A_in(scratchpad)
+	// I/O address 10 (scratchpad bit 2) now reads the live external
+	// UART_rx pin instead of looping back what was last written there.
+	// See `rxbit` in macros.txt.
+	.A_in({scratchpad[7:3], UART_rx, scratchpad[1:0]})
+);
+
+/*
+ * PAGE SELECT
+ *
+ * I/O addresses 11-13 (the obvious "spare" scratchpad bits) turned out to
+ * already be used as scratch by the `adc` macro's bit-serial full adder --
+ * confirmed by simulation, see the v1.1 history note at the top of this
+ * file. This latch instead uses addresses 5, 6 and 7: IO_mux[5:7], already
+ * generated by the existing low-bank decoder (U15) but never connected to
+ * anything, confirmed free by grepping the whole design and both existing
+ * test programs. Same addressable-latch pattern as the scratchpad (U14),
+ * just mirrored onto the low bank (IO_addr[3]=0) instead of the high bank.
+ * See macros.txt: `page $a`.
+ */
+
+wire nIO_addr3;
+hc04 U_page_inv(
+	.A0(IO_addr[3]),
+	.Y0(nIO_addr3)
+);
+
+wire page_Eb;
+hc00 U_page_gate(
+	.A0(nIO_addr3),
+	.B0(WR_GATE),
+	.Y0(page_Eb)
+);
+
+wire [7:0] page_sp;
+hc259 U_page(
+	.D(DATA),
+	.A(IO_addr[2:0]),
+	.Eb(page_Eb),
+	.CLRb(rst),
+	.Q(page_sp)
 );
 
 /*
@@ -359,7 +468,10 @@ hy6116a U21_ram(
 	.CSb(1'b0),
 	.WEb(RAM_WEb),
 	.OEb(FLAG_F),
-	.A({3'b000, MAR}),
+	// Top 3 address lines are the page-select register (page_sp[7:5],
+	// I/O addresses 7/6/5) instead of being tied low, giving the full
+	// 2KB of the 6116 as 8 pages of 256B. See `page $a`.
+	.A({page_sp[7:5], MAR}),
 	.IO(RAM_DB)
 );
 
