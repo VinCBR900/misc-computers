@@ -1,12 +1,13 @@
-# MC14500 Tiny BASIC port — handover (v3.0, interpreter V1.0)
+# MC14500 Tiny BASIC port — handover (v3.1, interpreter V1.0)
 
 For: Vincent (VinCBR900). Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 (github.com/89Mods/misc-computers/tree/main/MC14500).
 
-V1.0 of the interpreter is done; the next phase is the 8bitworkshop port,
-then optimisation (sections near the end). This supersedes
-`archive/HANDOVER_v2.4.md` and `archive/HANDOVER_v1.md` (kept for history). Everything marked
+V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
+(section "8bitworkshop port"); the next phase is optimisation (sections near
+the end). This supersedes `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
 
@@ -454,79 +455,79 @@ Tools: `BASIC/tools/perf/prof.py` (per-routine instruction counts from `+pctrace
 `BASIC/tools/perf/progrun.py` (program -> `+ram=` image, typed lines, expected
 transcript; clock count = "idle for N clks (at clk X)" gives X - N).
 
-## 8bitworkshop port (next phase)
+## 8bitworkshop port (built; browser page not yet seen)
 
-Goal (Vincent): fork `89Mods/misc-computers`, put these changes on a branch,
-and run the MC14500 BASIC on the 8bitworkshop Verilog simulator with keyboard
-input and CRT output. I can read GitHub (clone, fetch) from the sandbox but
-the sandbox's GitHub token is invalid, so I cannot fork or push: Vincent
-creates the fork; then try `add_repo` with push access, or deliver a patch
-set / zip for him to push.
+Rule (Vincent): the Verilog models a real hardware design that could have been
+built in the 1970s. Verilog special constructs (`$readmemh`, `initial`, test
+benches) are for testing only. So the CPU board stays the gate-level 74xx
+netlist; nothing behavioural replaces it. Only the ROM image, the terminal,
+the keyboard shim and the video timing in the top level are simulation glue.
 
-Facts gathered (Mango One, `github.com/8bitworkshop/mango_one`, licence CC0,
-read-only clone examined 2026-12-15):
-- Files: `mango1.v` (top module `apple1_top(clk, reset, hsync, vsync, rgb,
-  keycode, keystrobe)`, 6502 + RAM + monitor ROM + `signetics_term`),
-  `font_cp437_8x8.v` (256 characters x 8 bytes, module
-  `font_cp437_8x8(addr[10:0], data[7:0])`), `hvsync_generator.v`, `cpu6502.v`,
-  `mango1.hex` (ROM loaded with `$readmemh("mango1.hex", ...)`). Its URL form
-  is `http://8bitworkshop.com/redir.html?platform=verilog&githubURL=<url-
-  encoded repo>&file=mango1.v`.
-- `signetics_term(clk, reset, hpos, vpos, tready, dot, te, ti)`: 32 x 28
-  character display (`dshift[1024]`), CR (13) starts a new row, characters
-  >= 32 are drawn, everything else ignored (so our LF is harmless), scrolls by
-  clearing a row; `tready` is high only at the end of a scan line.
-- 8bitworkshop Verilog platform (docs page): top module is the one named
-  `top` or ending `_top` when there are several; ports `clk`, `reset`,
-  outputs `hsync`, `vsync`, `rgb` (3-bit = 8 colours), input `keycode[7:0]`
-  with output `keystrobe` (the simulator clears the high bit), optional
-  `keycode_lowercase`. The page does not give the clock rate; the
-  `hvsync_generator` totals 309 x 262 clocks per frame (about 4.9 MHz at 60
-  Hz) and the 6502 ran on that clock.
-- Our `computer` module ports: `rom_addr[14:0]`, `rom_val[7:0]` (ROM is
-  outside, 32 KB, one hex byte per line in `mcbasic.txt`, same format as the
-  `$readmemh` ROM in Mango One), `UART_tx`, `UART_clk`, `UART_rx`, `rst`,
-  `clk`. TX is clocked by the software: `UART_clk` = scratchpad bit 6, the
-  receiver samples `UART_tx` on each rising edge of `UART_clk` (start bit 0,
-  8 data bits LSB first, stop bit; see `tb.v` around line 154), so no baud
-  logic is needed. RX is asynchronous: idle high, start bit 0, 8 data bits
-  LSB first, stop 1, each bit 36 clocks (the interpreter's delay macros are
-  tuned to 36).
+Where it lives: `mc14500_8bitworkshop/` at the repository ROOT (not under
+`MC14500/`): the IDE's GitHub import reads one directory level only (the repo
+root or ONE top-level folder), ignores sub-folders, and ignores the branch in
+the URL (always the repo's default branch; checked in the IDE source,
+`src/ide/services.ts`). So the folder is flat, holds copies of the board
+sources (`sync.sh` refreshes them, `sync.sh check` reports stale ones), and
+the fork's DEFAULT branch must contain it (merge `basic-v1.0` into `main`, or
+make `basic-v1.0` the default branch). The fork's root `README.md` has the
+link the IDE reads for the main file. Import URL:
+`https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v`
+(unverified in a browser: the site was not reachable from the sandbox).
 
-Plan (steps, each checked in the Verilator model before the browser):
-1. Vincent forks the repo (one click) and tells me the fork URL.
-2. New top `mc14500_top` (name ends in `_top`) in `MC14500/8bitworkshop/`:
-   instantiates `computer`, a 32 KB ROM array loaded from the `mcbasic` hex,
-   `hvsync_generator`, the terminal and font taken from Mango One (keep its
-   CC0 licence note), and two small shims:
-   - **TX shim:** shift register clocked by `UART_clk`; after the stop bit
-     present the byte to the terminal (`te`/`ti`), holding it until `tready`.
-     Our CPU sends a character every ~770 clocks, more slowly than one per
-     scan line (309 clocks), so one holding register is enough.
-   - **Keyboard shim:** `keycode` with bit 7 set means a key is waiting;
-     serialise it onto `UART_rx` at 36 clocks per bit, then clear with
-     `keystrobe`. The interpreter has no input buffering and the echo takes
-     time, so send a key only when the line has been idle for a gap (tens of
-     instructions after the last TX byte) and add a small FIFO if typing is
-     faster. `keycode_lowercase` stays low (the interpreter wants upper case).
-3. RAM: the gate-level 6116 model (`HY6116A.v`) stores bit-reversed
-   addresses and data; for a preloaded showcase add an `initial` block that
-   applies the same bit reversal as `tb.v` `+ram=` (or just paste the
-   showcase over the keyboard, slowly).
-4. Risks to test first: (a) whether 8bitworkshop's Verilator accepts the
-   74xx-style models (`tri1` buses, `default_nettype none`, `wire` arrays);
-   (b) simulation speed of the gate-level model in the browser (one BASIC
-   statement is ~170,000 clocks); (c) 32,768-line `$readmemh` size; (d) the
-   `BENCH` ifdef signals in `computer.v` (leave undefined).
-5. Commit on a branch in the fork; README with the 8bitworkshop URL.
+Parts: `mc14500_top.v` v0.3 (top; `uart_tx_capture`, `char_fifo`, `uart_rx_gen`,
+keyboard shim with a 131072-clock warm-up, upper-case conversion `UPPER=1`),
+Mango One's `hvsync_generator.v`, `font_cp437_8x8.v`, `signetics_term.v` (CC0),
+`mcbasic.hex` (ROM image), `tb_8bw/` (plain-Verilator wrapper `sim_top.v`,
+driver `sim_8bw.cpp`, `build.sh`, `check.py`), `README.md`.
 
-Before the port, optionally run the new top in plain Verilator with the
-existing `tb.v` ideas (same `+rxhex` typed text) to compare transcripts.
+Findings worth keeping:
+1. The IDE does NOT simulate with Verilator 5. It runs Verilator 4.205 (WASM)
+   only to emit XML, then its own HDL-to-WebAssembly simulator (the XML holds
+   Verilator 4's `_eval`/`_sequent`/`_combo` functions) with every register,
+   memory and input randomised at power-up (`initial` blocks still apply),
+   reset high for 100 ticks, `keycode` refreshed from the browser once per
+   frame (80,958 clocks). Netlists that depend on zero-delay evaluation order
+   behave differently there.
+2. That exposed a real race in `computer.v` v1.1: DIA/DIB load strobes
+   `NAND(CLK2_b, FLAG_O, decode(IO_addr))`; FLAG_O (instruction register) and
+   IO_addr (hc175) change on the same CLK1 edge while CLK2_b is high, so a
+   `nopo 2` after a `sto 1` pulsed DIA's load pin. Fixed in `computer.v` v1.2:
+   gate with `S0_win = CLK2_b & CLK1_b` using the spare gate U26-1 (v1.1 is in
+   `VerilogImpl/computer/archive/computer_v1.1.v`). The KiCad files are not
+   updated. Remaining known glitch, judged benign: the hc4051 read-mux enable
+   (`U4C_8`) glitches at instruction boundaries when nothing samples DATA.
+3. Native Verilator 5 only works WITHOUT `--public-flat-rw` (that flag changes
+   evaluation order and the CPU never starts); the harness reads signals via
+   hierarchical references in `sim_top.v` instead.
+4. The terminal is 32 x 30 visible rows; typing past column 32 wraps.
+
+Verification done (all with computer.v v1.2):
+- native Verilator 5: `regress.sh` 22/22; `tb_8bw/check.py` for `imm`, `prog`,
+  `arith`, `paren`, `ask` (TX bytes and screen contents match the models);
+- the IDE's own toolchain headless (`BASIC/tools/ide_engine/`, see its
+  `setup.sh` and `runset.py`): all five sets give byte-identical TX, each run at least
+  once with random power-up state (SEED=1 arith/ask/prog/paren, SEED=2 imm,
+  SEED=4 paren, NORAND=1 imm; arith 1597, paren 1235, imm 1033, ask 738, prog
+  2523 bytes); a glitch scan over a 7M-clock typed
+  session found only the benign `U4C_8` glitch.
+Not done: seeing the page in a real browser (frame rendering was checked in
+the headless engine only); `show`, `oom`, `stress` sets through the IDE engine.
+
+Tools: `BASIC/tools/ide_engine/` — `setup.sh` (clone IDE, npm, bundle),
+`vxml.js` (the IDE's Verilator -> XML), `wasmsim.ts` (headless run, many env
+switches), `passtrace.ts` (signals after every internal eval pass),
+`glitchscan.ts`, `runset.py` (type a test set, compare TX).
+
+Remaining port work: have Vincent open the link and report what the page shows;
+a 40-column terminal, backspace and a break key are possible later items.
 
 ## Next steps, in order
 
-1. 8bitworkshop port (above).
-2. Optimisation plan items 1-5 (above), one version each.
+1. Optimisation plan items 1-5 (above), one version each (the port is done
+   apart from a browser check).
+2. Browser check of the 8bitworkshop page (needs the default branch to hold
+   `mc14500_8bitworkshop/`).
 3. Backspace in `getline`, a break check during RUN, input buffering.
 4. Baud calibration for real hardware; real-hardware loading of the showcase.
 Every feature: update KNOWN LIMITATIONS in the header, extend
@@ -546,13 +547,15 @@ set, and check by mutation that the new cases fail for a broken copy.
   `archive/` (`macros_pre_stack.txt`, `macros_pre_pagr.txt`,
   `instructions_pre_stack.md`, `instructions_pre_pagr.md`,
   `instructions_pre_rr.md`).
-- `MC14500/VerilogImpl/computer/` — `computer.v` (Phase 0 changes), `tb.v`
-  (v1.4), `bench.cpp` (v1.1), `archive/` (`tb_v1.0.v` stock, `tb_v1.1.v`,
-  `tb_v1.2.v`, `tb_v1.3.v`, `bench_v1.0.cpp`).
+- `MC14500/VerilogImpl/computer/` — `computer.v` (v1.2), `tb.v`
+  (v1.4), `bench.cpp` (v1.1), `archive/` (`computer_v1.1.v`, `tb_v1.0.v` stock,
+  `tb_v1.1.v`, `tb_v1.2.v`, `tb_v1.3.v`, `bench_v1.0.cpp`).
+- `mc14500_8bitworkshop/` (repository root) — the 8bitworkshop project, see
+  the port section.
 - `MC14500/BASIC/` — this file, `pBASIC65c02.asm` (reference interpreter,
   NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `regress.sh` v1.8 with v1.7
-  in `tools/archive/`, `perf/prof.py`, `perf/progrun.py`), `optimisation/`
+  in `tools/archive/`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
-  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`).
+  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md`).
 - Generated and ignored: `asm.exe`, `obj_dir/`, `ASM/**/*.txt` (assembler
   output, except `macros.txt`), `ASM/interp/gen/`, `*.bin`, `*.lst`.

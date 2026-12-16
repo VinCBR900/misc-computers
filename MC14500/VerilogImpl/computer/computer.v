@@ -2,7 +2,7 @@
 
 /*
  * ============================================================================
- * MC14500 "computer" top-level (discrete 74xx TTL logic model) -- v1.1
+ * MC14500 "computer" top-level (discrete 74xx TTL logic model) -- v1.2
  *
  * Originally from 89Mods/misc-computers (MIT licensed),
  * MC14500/VerilogImpl/computer/computer.v.
@@ -13,7 +13,27 @@
  *   "registers" (bit-serial shift registers), the 8-bit addressable
  *   scratchpad, and the external HY6116A data RAM.
  *
- * CHANGES IN v1.1 (this revision):
+ * CHANGES IN v1.2 (this revision):
+ *   - Glitch-free DIA/DIB parallel-load strobes. The hc165 load pins
+ *     (DIA_plb, DIB_plb) were NAND(CLK2_b, FLAG_O, decode(IO_addr)). FLAG_O
+ *     (from the ICU instruction register) and IO_addr (from U_x, hc175) both
+ *     change on the same CLK1 rising edge while CLK2_b is still high, so a
+ *     "NOPO n" that follows an instruction with a different address could
+ *     pulse the OLD address's load pin (for example `sto 1` then `nopo 2`
+ *     pulsed DIA's load pin). With real parts that is a race between two
+ *     propagation paths; zero-delay simulators with a different evaluation
+ *     order than Verilator 5 (the 8bitworkshop IDE) hit it and load DIA with
+ *     stale RAM data. The strobe is now gated with S0_win = CLK2_b & CLK1_b
+ *     (high only in phase S0, after the decode has been stable for three
+ *     phases, closing as CLK1 rises). It uses the spare AND gate U26-1 of the
+ *     existing 74HC08 (no new package). The load itself is unchanged: the
+ *     old pulses in S1 and S0 loaded the same data, the S0 pulse is the one
+ *     that remains.
+ *     (74HC08 pin numbers, for a schematic or build: U26 pins 4/5 =
+ *     CLK2_b/CLK1_b, pin 6 = S0_win, wired to U26 pin 2 and U5 pin 12 in
+ *     place of CLK2_b. The KiCad files in this repo are not updated.)
+ *
+ * CHANGES IN v1.1:
  *   - RAM expanded from 256B to the full 2KB the HY6116A actually has, via
  *     a new dedicated 3-bit page-select latch (U_page), OR'd onto MAR as
  *     the RAM's top 3 address lines instead of being tied low. Written via
@@ -36,8 +56,11 @@
  *     frequency -- see accompanying notes.
  *
  * HISTORY
+ *   v1.2  -- glitch-free DIA/DIB load strobes (see CHANGES IN v1.2); verified
+ *            by the 22-program regression and by running the interpreter on
+ *            the 8bitworkshop IDE's own simulator.
  *   v1.0  -- original 89Mods design (256B RAM, TX-only serial)
- *   v1.1  -- (this revision) page-select RAM + UART_rx, for Vincent's
+ *   v1.1  -- page-select RAM + UART_rx, for Vincent's
  *            MC14500 Tiny BASIC port. Regression-tested in simulation
  *            against the original mandelbrot.asm ROM image (unchanged
  *            output) plus a new rx_test.asm exercising both additions.
@@ -227,6 +250,7 @@ hc00 U4(
 	.Y3(U4D_11)
 );
 
+wire S0_win; // CLK2_b & CLK1_b: phase S0 only (see CHANGES IN v1.2)
 wire mar_clk;
 wire dob_clk;
 hc08 U5(
@@ -239,7 +263,7 @@ hc08 U5(
 	.A2(WR_GATE),
 	.B2(Y2),
 	.Y2(dob_clk),
-	.A3(CLK2_b),
+	.A3(S0_win),
 	.B3(FLAG_O),
 	.Y3(U5D_11)
 );
@@ -264,10 +288,11 @@ hc00 U25(
 
 hc08 U26(
 	.A0(FLAG_O),
-	.B0(CLK2_b),
+	.B0(S0_win),
 	.Y0(U26A_3),
-	.A1(1'b0),
-	.B1(1'b0),
+	.A1(CLK2_b),
+	.B1(CLK1_b),
+	.Y1(S0_win),
 	.A2(1'b0),
 	.B2(1'b0),
 	.A3(U5D_11),
