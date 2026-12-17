@@ -582,7 +582,7 @@ in `mc14500_8bitworkshop/` come from `sync.sh`, so run `copyright.py`, then
 changes did not bump file versions. Vincent's own header lines ("By Vincent
 Crabtree, 2026.  MIT License", "Date: ...") in `mcbasic.asm`, `computer.v`
 and `tb.v` were kept; the script adds the formal notice above them.
-`LICENSE` itself still names only Tholin.
+`LICENSE` names both: Tholin (2023) and Vincent Crabtree (2026).
 
 ## Next steps, in order
 
