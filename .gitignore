@@ -17,5 +17,5 @@ MC14500/ASM/interp/gen/
 !MC14500/ASM/test_pgms/ram_preload_test.hex
 # 8bitworkshop port: the ROM image must be tracked (the IDE imports it) and the
 # plain-Verilator test builds are build products
-!mc14500_8bitworkshop/mcbasic.hex
+!mc14500_8bitworkshop/*.hex
 mc14500_8bitworkshop/tb_8bw/obj_*/

@@ -20,6 +20,13 @@ or, in the IDE: platform **Verilog**, menu *File > Import from GitHub*, URL
 then select `mc14500_top.v` as the main file. Press Run, click the display and
 type. Lower case is converted to upper case.
 
+A showcase program is already in RAM at power-up (pBASIC's showcase, ending
+with the Mandelbrot picture): type `LIST` to see it and `RUN` to run it. The
+Mandelbrot is very slow (about 10 s of simulated time per character even at
+full speed, hours for the picture); the earlier sections print within seconds.
+`NEW` empties the program store. See "Showcase preload" below to change the
+program.
+
 Why this folder is at the repository root, flat, with copies of the board
 sources: the IDE's GitHub import reads exactly one directory level (the
 repository root, or one top-level folder), ignores sub-folders, and always uses
@@ -28,8 +35,11 @@ the repository's default branch (the branch in the URL is ignored).
 
 Example session (type each line, then Enter):
 
-    10 PRINT "HELLO"
-    20 GOTO 10
+    NEW
+    10 A=5
+    20 PRINT A
+    30 A=A*2
+    40 IF A<100 GOTO 20
     RUN
 
 See the header of `MC14500/ASM/interp/mcbasic.asm` for the statements
@@ -40,6 +50,11 @@ limitations.
 
 - 32 columns by 30 rows; a longer line wraps.
 - No backspace (the interpreter has no editing keys); no break key.
+- Only Enter and printable characters reach the interpreter. The IDE sends a
+  key event for Shift, Ctrl, Alt and Caps Lock themselves (codes 16, 17, 18,
+  20), which the shim drops. It cannot tell the arrow, Home/End, Page, Insert,
+  Delete and function keys from characters (they arrive as `%&'(`, `$`, `#`,
+  `!`, `"`, `-`, `.`, `p`..`{`): do not press them while typing.
 - Type-ahead is a 32-key FIFO; a key typed while the interpreter is busy waits
   there. The interpreter has no input buffering of its own, so the shim starts
   each received byte only while the CPU is polling the receive pin.
@@ -57,10 +72,24 @@ limitations.
 |---|---|
 | `mc14500_top.v` | 8bitworkshop top level: board, ROM, TX capture, key FIFO and UART-RX generator, terminal, video |
 | `computer.v`, `HC*.v`, `HY6116A.v`, `MC14500.v` | copies of the board from `MC14500/VerilogImpl` (see `sync.sh`) |
-| `mcbasic.hex` | ROM image, one hex byte per line (assembler output of `mcbasic.asm`) |
+| `mcbasic.hex` | production ROM image, one hex byte per line (assembler output of `mcbasic.asm`): cold start empties the program store |
+| `mcbasic_demo.hex` | demo ROM image (`mk_demo.py` build): cold start keeps the RAM preload; this is what the IDE project loads |
+| `ram_pbasic.hex`, `ram_features.hex` | RAM preload images: pBASIC's showcase with the Mandelbrot; this interpreter's feature showcase (65 lines) |
 | `hvsync_generator.v`, `font_cp437_8x8.v`, `signetics_term.v` | video timing, font and terminal from [Mango One](https://github.com/8bitworkshop/mango_one) (CC0) |
-| `sync.sh` | refreshes the copies and the ROM image |
+| `sync.sh` | refreshes the copies, the ROM images and the RAM preload images |
 | `tb_8bw/` | tests in plain Verilator (not imported by the IDE) |
+
+## Showcase preload
+
+A simulation-only test aid (the hardware has no preloaded RAM): `mc14500_top.v`
+loads a program into the 6116 model's memory array with `$readmemh`, as the
+testbench's `+ram=` does, and the project uses the demo ROM, whose cold start
+keeps the program store instead of emptying it. To change the program edit the
+`RAMFILE` line in `mc14500_top.v` (`ram_pbasic.hex` or `ram_features.hex`); to
+use the production ROM and an empty store define `NO_SHOWCASE` (the Verilator
+checks do). The images are made by `sync.sh` with
+`MC14500/BASIC/tools/mk_8bw_ram.py <program.bas> <out.hex>`; the program must
+fit the 1792-byte program store, so both showcases cannot be loaded at once.
 
 ## Board change needed for the IDE
 
@@ -79,12 +108,15 @@ KiCad files in this repository are not updated.
 - Native Verilator 5: all 22 regression programs pass
   (`MC14500/BASIC/tools/regress.sh`), and the typed test sets (`imm`, `prog`,
   `arith`, `paren`, `ask`) give the expected transmit bytes and the expected
-  screen (`tb_8bw/check.py`).
+  screen (`tb_8bw/check.py`); the showcase preload prints what the model
+  predicts (`tb_8bw/check_show.py`); modifier-key codes mixed into the typing
+  are ignored (`tb_8bw/check_keys.py`).
 - The IDE's own toolchain (its Verilator 4.205 front end and its HDL
   WebAssembly simulator, run headless in Node with randomised power-up state):
-  the same sets give byte-identical output. The IDE in a browser was not
-  reachable from the build environment, so the page itself has not been seen
-  running; the engine has.
+  the same sets, the showcase preload and the modifier-key typing give
+  byte-identical output. The IDE in a browser is not reachable from the
+  build environment; a first run there by the repository owner showed typing,
+  LIST and NEW working, and the Shift-key problem above was found from it.
 
 ## Licence
 
