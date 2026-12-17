@@ -1,8 +1,11 @@
 /*
  * ============================================================================
  * tb.v -- v1.4
- *
+ * 
  * Verilator testbench for the MC14500 "computer" (computer.v).
+ * By Vincent Crabtree, 2026.  MIT License
+ * Date:    Dec 2026
+ *
  * Original (v1.0) from 89Mods/misc-computers (MIT licensed): ROM load + UART
  * TX capture. v1.0-v1.3 are archived as archive/tb_v1.0.v .. tb_v1.3.v.
  *
@@ -58,7 +61,7 @@
  *
  * HISTORY
  *   v1.0 -- original 89Mods testbench (archived).
- *   v1.1 -- Vincent's MC14500 Tiny BASIC port: UART_rx stimulus, +hex raw
+ *   v1.1 -- MC14500 Tiny BASIC port: UART_rx stimulus, +hex raw
  *           output, plusarg ROM path, +idleclks/+maxclks clean finish via a
  *           new `done` output (bench.cpp stops on it), +pctrace. Default
  *           behaviour unchanged from v1.0. Note: the `nopo 15` ($finish in
