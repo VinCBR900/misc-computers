@@ -1,3 +1,4 @@
+; Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 COPY_TEMP equ 0
 COPY_TEMP2 equ 1
 MUL_SIGN equ 2

@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; page_test.asm -- v1.0
 ; Usage: validates the v1.1 page-select RAM extension.
 ; Writes 'A' (0x41) to RAM address 10 on page 0, then 'Z' (0x5A) to the

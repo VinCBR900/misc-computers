@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; page_ptr_test.asm -- v1.0
 ; Usage: validates 16-bit pointer access to paged RAM for the MC14500 Tiny
 ; BASIC port: the `pagr [reg]` macro (macros.txt, instructions.md v1.3) and the

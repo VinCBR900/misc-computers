@@ -1,3 +1,4 @@
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 module hc32 (
 	input A0,
 	input B0,

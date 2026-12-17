@@ -1,3 +1,4 @@
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 module hc244 (
 	input [3:0] A1,
 	input [3:0] A2,

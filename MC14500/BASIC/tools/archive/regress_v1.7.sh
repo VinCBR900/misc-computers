@@ -1,4 +1,5 @@
 #!/bin/bash
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # regress.sh -- v1.7
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the

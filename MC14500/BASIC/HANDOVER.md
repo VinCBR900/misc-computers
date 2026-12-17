@@ -1,12 +1,16 @@
-# MC14500 Tiny BASIC port — handover (v3.3, interpreter V1.0)
+<!--
+  Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+-->
 
-For: Vincent (VinCBR900). Project: porting a Tiny BASIC interpreter (pBASIC
+# MC14500 Tiny BASIC port — handover (v3.4, interpreter V1.0)
+
+Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 (github.com/89Mods/misc-computers/tree/main/MC14500).
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
@@ -51,7 +55,7 @@ shows every change). Paths below are from the repository root.
 4. If any file you expect is missing, ask Vincent before rebuilding anything
    from memory (his standing rule).
 
-## Decisions (all Vincent's unless marked)
+## Decisions 
 
 Carried over from v1:
 - RAM: full 2 KB through a page-select register (8 pages x 256 bytes), not
@@ -71,7 +75,7 @@ Carried over from v1:
   statement set. `P=5` is assignment, `PR` is PRINT (`dispatch_test2.asm`).
 
 New this session:
-- **Page-0 map (approved by Vincent: "proceed"):**
+- **Page-0 map**
 
   | Address | Name | Purpose |
   |---|---|---|
@@ -560,6 +564,28 @@ scan), `wasmsim.ts` (headless run, many env switches), `passtrace.ts` (signals a
 
 Remaining port work: have Vincent open the link and report what the page shows;
 a 40-column terminal, backspace and a break key are possible later items.
+
+## Copyright and licence (Vincent's rule)
+
+The repository is MIT licensed; `LICENSE` names Tholin (2023) and Vincent
+Crabtree (2026). The repository also holds other projects by Tholin that we did
+not touch, so notices go ONLY on the text source files in `MC14500/` and
+`mc14500_8bitworkshop/` (not the root README, `LICENSE`, `.gitignore`), each in
+its own comment syntax: files created by 89Mods and unchanged get Tholin's;
+files created by 89Mods and modified by us get Tholin's plus "Modifications
+Copyright (c) 2026 Vincent Crabtree"; files we wrote get Vincent's (the wording
+of `pBASIC65c02.asm`); the three Mango One files (CC0) get an attribution line
+to Steven E. Hugg / 8bitworkshop, not a Vincent copyright. Not covered: KiCad
+files, data files (`.hex`, `.bas`, `.txt`, `.patch`) and `ASM/macros.txt` (the
+assembler reads every line without a leading tab as a macro name, so it cannot
+hold a comment). `BASIC/tools/copyright.py` applies the notices (idempotent) and
+`--check` lists missing ones; the origin lists are inside it. The board copies
+in `mc14500_8bitworkshop/` come from `sync.sh`, so run `copyright.py`, then
+`sync.sh` (v1.4 also copies `LICENSE` into that folder). Notice-only changes did
+not bump file versions. Vincent's own header lines ("By Vincent Crabtree, 2026.
+MIT License", "Date: ...") in `mcbasic.asm`, `computer.v` and `tb.v` were kept;
+the script adds the formal notice above them. The root README says that only the
+MC14500 files were touched.
 
 ## Next steps, in order
 

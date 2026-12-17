@@ -1,3 +1,4 @@
+// Mango One (https://github.com/8bitworkshop/mango_one) by Steven E. Hugg / 8bitworkshop, CC0 1.0 Universal (public domain dedication), unchanged apart from this line
 
 `ifndef FONT_CP437_H
 `define FONT_CP437_H

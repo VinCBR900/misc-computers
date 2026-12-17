@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # interp_test.py -- v1.3
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)

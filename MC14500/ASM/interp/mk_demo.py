@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # mk_demo.py -- v1.0
 # Usage: python3 mk_demo.py <in.asm> <out.asm>
 # Writes the "demo build" of mcbasic.asm: identical except that the cold-start

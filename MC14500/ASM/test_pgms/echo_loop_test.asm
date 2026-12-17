@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; echo_loop_test.asm -- v1.0
 ; Usage: Phase 3 step 1 building block for the MC14500 Tiny BASIC port.
 ; Repeatedly receives one byte and echoes it straight back, looping

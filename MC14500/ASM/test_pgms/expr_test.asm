@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; expr_test.asm -- v1.0
 ; Usage: validates the expression evaluator for the MC14500 Tiny BASIC port
 ; (EXPR/EXPR2 equivalents) together with the math library. Run with +hex.

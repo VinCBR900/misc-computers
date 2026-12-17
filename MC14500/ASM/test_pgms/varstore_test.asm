@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; varstore_test.asm -- v1.3
 ; Usage: Phase 3 building block for the MC14500 Tiny BASIC port. 26
 ; single-letter variables (A-Z), each 16-bit, stored at VARBASE..

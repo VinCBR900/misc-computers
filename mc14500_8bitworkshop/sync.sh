@@ -1,6 +1,7 @@
 #!/bin/bash
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
-# sync.sh -- v1.3
+# sync.sh -- v1.4
 #
 # Keeps the 8bitworkshop project folder in step with the rest of the repo.
 # 8bitworkshop imports ONE directory level (repo root or one top-level folder,
@@ -24,6 +25,9 @@
 #
 # HISTORY
 #   v1.0 -- first version.
+#   v1.4 -- also copies the repository LICENSE into this folder (the files say
+#           "see LICENSE"; the IDE ignores LICENSE files but a copy of the folder
+#           keeps it). Old version in archive/sync_v1.3.sh.
 #   v1.3 -- `check` also runs tb_8bw/check_ide_deps.py (the IDE must be able to find
 #           every data file; top v0.4/v0.5 failed that). Old version in archive/.
 #   v1.2 -- demo ROM and the two RAM preload images (the 8bitworkshop top loads
@@ -48,6 +52,8 @@ for f in $FILES; do
 done
 if [ "$MODE" = check ]; then cmp -s "$CORE" "$HERE/MC14500.v" || { echo "differs: MC14500.v"; stale=1; }
 else cp "$CORE" "$HERE/MC14500.v"; fi
+if [ "$MODE" = check ]; then cmp -s "$REPO/LICENSE" "$HERE/LICENSE" || { echo "differs: LICENSE"; stale=1; }
+else cp "$REPO/LICENSE" "$HERE/LICENSE"; fi
 
 # ROM images: assembler output (one hex byte per line) of the interpreter and of
 # its demo build; RAM preload images from the two showcase programs

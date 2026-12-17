@@ -1,3 +1,4 @@
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 module hc4051 (
 	input Eb,
 	input [2:0] S,

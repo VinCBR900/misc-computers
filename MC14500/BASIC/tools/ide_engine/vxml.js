@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 // ============================================================================
 // vxml.js -- v1.0
 //

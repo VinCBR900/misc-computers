@@ -1,4 +1,5 @@
 #!/bin/bash
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
 # setup.sh -- v1.0
 #

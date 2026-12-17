@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; pnum_test.asm -- v1.0
 ; Usage: validates unsigned decimal parsing for the MC14500 Tiny BASIC port
 ; (the PNUM equivalent). Routines skipsp / isdigit / shl16 / mul10add / pnum

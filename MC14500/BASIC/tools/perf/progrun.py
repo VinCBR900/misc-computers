@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # progrun.py -- v1.0
 # Usage: progrun.py <program.bas> <outprefix> [typed line ...]   (default line: RUN)
 #   Builds <prefix>.ram (+ram= image with the program preloaded, for the demo

@@ -1,10 +1,12 @@
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
+// Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 `default_nettype none
 
 /*
  * ============================================================================
  * MC14500 "computer" top-level (discrete 74xx TTL logic model) -- v1.2
  * By Vincent Crabtree, 2026.  MIT License
- * Date:    Nov 2026
+ * Date:    Dec 2026
  *
  * Originally from 89Mods/misc-computers (MIT licensed),
  * MC14500/VerilogImpl/computer/computer.v.

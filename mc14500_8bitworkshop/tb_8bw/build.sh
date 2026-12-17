@@ -1,4 +1,5 @@
 #!/bin/bash
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
 # build.sh (tb_8bw) -- v1.3
 #

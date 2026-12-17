@@ -1,4 +1,5 @@
 #!/bin/bash
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # runsim.sh -- v1.0
 # Usage: MC14500_ROOT=<MC14500 dir> runsim.sh <asm path relative to ASM/> <outfile> [Vtb plusargs...]
 #   Assembles one test with the real assembler and runs it in the Verilator

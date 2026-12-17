@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; mcbasic.asm -- v0.2
 ; MC14500 Tiny BASIC (pBASIC-derived). Assemble from the ASM directory:
 ;     mono asm.exe interp/mcbasic.asm

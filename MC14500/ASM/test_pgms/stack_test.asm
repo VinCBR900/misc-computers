@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; stack_test.asm -- v1.0
 ; Usage: validates the software call stack for the MC14500 Tiny BASIC port
 ; (macros callb/returnb/enter/leave in macros.txt, documented in

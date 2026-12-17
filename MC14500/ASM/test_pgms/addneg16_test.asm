@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; addneg16_test.asm -- v1.0
 ; Usage: Phase 3 math-library building block. Validates NEGATE16(X) =
 ; 0 - X, and ADD16(A,B) = SUB16(A, NEGATE16(B)) -- both built entirely
