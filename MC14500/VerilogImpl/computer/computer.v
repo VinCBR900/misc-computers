@@ -4,7 +4,7 @@
  * ============================================================================
  * MC14500 "computer" top-level (discrete 74xx TTL logic model) -- v1.2
  * By Vincent Crabtree, 2026.  MIT License
- * Date:    Nov 2026
+ * Date:    Dec 2026
  *
  * Originally from 89Mods/misc-computers (MIT licensed),
  * MC14500/VerilogImpl/computer/computer.v.
