@@ -17,7 +17,7 @@ image (`$readmemh`), the terminal, the keyboard shim and the video timing in
 
 Open (the repository's default branch must contain this folder):
 
-    https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v
+[https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v](https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v)
 
 or, in the IDE: platform **Verilog**, menu *File > Import from GitHub*, URL
 `https://github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop`,
@@ -82,8 +82,9 @@ limitations.
 | `BASIC/optimization/pbasic_showcase.asm` | Preloaded Demo BASIC program including mandelbrot |
 | `VerilogImpl/mc14500` | MC14500 1-bit CPU verilog |
 | `VerilogImpl/computer`| Tholin's extended Computer Design |
-| `../mc14500_8bitworkshop` | Working directory for 8bitwoekshop simulator which needs all files together |
-| `../LICENSE` | copy of the repository's MIT licence (the IDE ignores it) |
+| `../mc14500_8bitworkshop` | Working directory for 8bitworkshop simulator which needs all files together |
+| `../mc14500_8bitworkshop/mc14500_top.v` | Top level verilog code that wraps `computer.v` with an IDE VDU terminal  |
+| `../mc14500_8bitworkshop/LICENSE` | Copy of the repository's MIT licence (the IDE ignores it) |
 
 ## Showcase preload
 
