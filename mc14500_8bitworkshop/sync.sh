@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================================
-# sync.sh -- v1.2
+# sync.sh -- v1.3
 #
 # Keeps the 8bitworkshop project folder in step with the rest of the repo.
 # 8bitworkshop imports ONE directory level (repo root or one top-level folder,
@@ -24,6 +24,8 @@
 #
 # HISTORY
 #   v1.0 -- first version.
+#   v1.3 -- `check` also runs tb_8bw/check_ide_deps.py (the IDE must be able to find
+#           every data file; top v0.4/v0.5 failed that). Old version in archive/.
 #   v1.2 -- demo ROM and the two RAM preload images (the 8bitworkshop top loads
 #           a showcase program at power-up).
 #   v1.1 -- folder moved from MC14500/8bitworkshop to mc14500_8bitworkshop at the
@@ -66,5 +68,8 @@ for n in mcbasic mcbasic_demo ram_pbasic ram_features; do
   fi
 done
 rm -rf "$TMP"
-[ "$MODE" = check ] && { [ $stale = 0 ] && echo "up to date"; exit $stale; }
+if [ "$MODE" = check ]; then
+  python3 -I "$HERE/tb_8bw/check_ide_deps.py" "$HERE" | tail -1 | grep -qx OK || { echo "IDE cannot find a data file: run tb_8bw/check_ide_deps.py"; stale=1; }
+  [ $stale = 0 ] && echo "up to date"; exit $stale
+fi
 echo "synced; ROM bytes: $(wc -l < "$HERE/mcbasic.hex")"

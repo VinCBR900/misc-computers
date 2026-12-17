@@ -77,7 +77,8 @@ limitations.
 | `ram_pbasic.hex`, `ram_features.hex` | RAM preload images: pBASIC's showcase with the Mandelbrot; this interpreter's feature showcase (65 lines) |
 | `hvsync_generator.v`, `font_cp437_8x8.v`, `signetics_term.v` | video timing, font and terminal from [Mango One](https://github.com/8bitworkshop/mango_one) (CC0) |
 | `sync.sh` | refreshes the copies, the ROM images and the RAM preload images |
-| `tb_8bw/` | tests in plain Verilator (not imported by the IDE) |
+| `tb_8bw/` | tests in plain Verilator (not imported by the IDE); `check_ide_deps.py` runs the IDE's file scan |
+| `archive/` | earlier versions of `mc14500_top.v` and `sync.sh` (not imported by the IDE) |
 
 ## Showcase preload
 
@@ -85,7 +86,9 @@ A simulation-only test aid (the hardware has no preloaded RAM): `mc14500_top.v`
 loads a program into the 6116 model's memory array with `$readmemh`, as the
 testbench's `+ram=` does, and the project uses the demo ROM, whose cold start
 keeps the program store instead of emptying it. To change the program edit the
-`RAMFILE` line in `mc14500_top.v` (`ram_pbasic.hex` or `ram_features.hex`); to
+RAM `$readmemh("ram_pbasic.hex", ...)` line in `mc14500_top.v` (`ram_pbasic.hex` or
+`ram_features.hex`; keep the file name a quoted literal, the IDE finds its data
+files by scanning for that); to
 use the production ROM and an empty store define `NO_SHOWCASE` (the Verilator
 checks do). The images are made by `sync.sh` with
 `MC14500/BASIC/tools/mk_8bw_ram.py <program.bas> <out.hex>`; the program must
@@ -110,7 +113,8 @@ KiCad files in this repository are not updated.
   `arith`, `paren`, `ask`) give the expected transmit bytes and the expected
   screen (`tb_8bw/check.py`); the showcase preload prints what the model
   predicts (`tb_8bw/check_show.py`); modifier-key codes mixed into the typing
-  are ignored (`tb_8bw/check_keys.py`).
+  are ignored (`tb_8bw/check_keys.py`); every data file is found by the IDE's own
+  dependency scan (`tb_8bw/check_ide_deps.py`, also run by `sync.sh check`).
 - The IDE's own toolchain (its Verilator 4.205 front end and its HDL
   WebAssembly simulator, run headless in Node with randomised power-up state):
   the same sets, the showcase preload and the modifier-key typing give

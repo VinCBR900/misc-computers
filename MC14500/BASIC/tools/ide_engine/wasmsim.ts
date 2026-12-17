@@ -1,5 +1,5 @@
 // ============================================================================
-// wasmsim.ts -- v1.0
+// wasmsim.ts -- v1.1
 //
 // WHAT: headless run of a project XML on the IDE's own WebAssembly HDL simulator, driven like src/platform/verilog.ts (100 reset ticks, randomised power-up, keycode/keystrobe, per-frame keycode refresh).
 //   USAGE: node wasmsim.cjs <xml> <project dir> <ticks> <keyhex|-> <keygap> <out.ppm>
@@ -10,6 +10,7 @@
 // The IDE sources are imported through the alias IDE (see setup.sh).
 //
 // HISTORY
+//   v1.1 -- getFileData returns null for a missing file (the IDE then reports `no file ... for $readmem`).
 //   v1.0 -- first version.
 // ============================================================================
 import { VerilogXMLParser } from "IDE/common/hdl/vxmlparser";
@@ -45,7 +46,7 @@ async function main() {
   const parser = new VerilogXMLParser();
   parser.parse(fs.readFileSync(xml, 'utf8'));
   const top: any = new HDLModuleWASM(parser.modules['TOP'], parser.modules['@CONST-POOL@']);
-  top.getFileData = (fn: string) => fs.readFileSync(path.join(proj, fn), 'utf8');
+  top.getFileData = (fn: string) => { const f = path.join(proj, fn); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
   await top.init();
   top.randomizeOnReset = !process.env.NORAND;
   top.powercycle();

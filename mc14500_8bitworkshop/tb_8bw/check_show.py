@@ -13,8 +13,8 @@
 #   SHOWCASE=1 OBJ=obj_show bash tb_8bw/build.sh):
 #   python3 tb_8bw/check_show.py pbasic|features [MAXCLKS]
 #   pbasic   MC14500/BASIC/optimisation/pbasic_showcase.bas (ram_pbasic.hex)
-#   features MC14500/ASM/interp/showcase.bas (ram_features.hex; edit RAMFILE in
-#            mc14500_top.v and rebuild); the program ends with ASK, so a number
+#   features MC14500/ASM/interp/showcase.bas (ram_features.hex; edit the RAM $readmemh file
+#            name in mc14500_top.v and rebuild); the program ends with ASK, so a number
 #            line "12" is typed as well.
 #   MAXCLKS default 60000000. Prints PASS/FAIL; exit status 0 on PASS.
 #

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================================
-# runset.py -- v1.3
+# runset.py -- v1.4
 #
 # WHAT: types one interpreter test set (ASM/interp/interp_test.py SET) through
 #   the 8bitworkshop IDE's own simulator, headless, and compares the bytes the
@@ -23,13 +23,16 @@
 #
 # HISTORY
 #   v1.0 -- first version.
+#   v1.4 -- the project copy keeps only the files the IDE's own dependency scan
+#           reaches from mc14500_top.v (ideDeps.cjs), as the real IDE does; the RAM
+#           image is chosen by editing the literal $readmemh file name (top v0.6).
 #   v1.3 -- show-features selects ram_features.hex itself (RAMFILE env also works).
 #   v1.2 -- project copies are per process (parallel runs); set `keys` types a
 #           program with the modifier-key codes the IDE sends (see check_keys.py).
 #   v1.1 -- the test sets define NO_SHOWCASE (top v0.4 preloads a showcase
 #           otherwise); show-pbasic and show-features check the preload.
 # ============================================================================
-import os, re, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
 FOLDER = os.path.join(REPO, "mc14500_8bitworkshop")
@@ -53,8 +56,17 @@ def prepare(work, upper, showcase=False):
     if not showcase:
         s = "`define NO_SHOWCASE\n" + s
     if showcase and os.environ.get("RAMFILE"):
-        s = re.sub(r'`define RAMFILE "[^"]*"', '`define RAMFILE "%s"' % os.environ["RAMFILE"], s)
+        s = re.sub(r'(\$readmemh\(")ram_[a-z]+\.hex(", board)', r'\g<1>%s\g<2>' % os.environ["RAMFILE"], s)
     open(top, "w").write(s)
+    # keep only what the IDE would send to its tools
+    r = subprocess.run(["node", os.path.join(work, "bundle", "ideDeps.cjs"), proj, "mc14500_top.v"],
+                       capture_output=True, text=True, check=True)
+    keep = set(json.loads(r.stdout))
+    for f in os.listdir(proj):
+        if f not in keep:
+            os.remove(os.path.join(proj, f))
+    if os.environ.get("LISTDEPS"):
+        print("IDE files:", sorted(keep))
     r = subprocess.run(["node", os.path.join(work, "bundle", "vxml.js"), os.path.join(work, "ide", "src"),
                         proj, "mc14500_top.v", xml], capture_output=True, text=True, check=True)
     if "xml=true" not in r.stdout:
