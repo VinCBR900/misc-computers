@@ -1,3 +1,4 @@
+# Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 import cocotb
 import random
 from cocotb.clock import Clock

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # prof.py -- v1.0
 # Usage: prof.py <listing.lst> <source.asm> <pctrace.txt> [skip_routine,...]
 #   Per-routine instruction counts from a testbench +pctrace= capture

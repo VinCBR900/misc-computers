@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; repl_line_test.asm -- v1.0
 ; Usage: Phase 3 REPL skeleton for the MC14500 Tiny BASIC port. Prints a
 ; "> " prompt, reads characters into an indexed buffer (echoing each as

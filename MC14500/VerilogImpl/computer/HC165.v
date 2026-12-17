@@ -1,3 +1,4 @@
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 module hc165 (
 	input DS,
 	input [7:0] D,

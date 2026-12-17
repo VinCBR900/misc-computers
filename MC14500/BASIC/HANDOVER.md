@@ -1,4 +1,8 @@
-# MC14500 Tiny BASIC port — handover (v3.3, interpreter V1.0)
+<!--
+  Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+-->
+
+# MC14500 Tiny BASIC port — handover (v3.4, interpreter V1.0)
 
 For: Vincent (VinCBR900). Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -6,7 +10,7 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
@@ -560,6 +564,25 @@ scan), `wasmsim.ts` (headless run, many env switches), `passtrace.ts` (signals a
 
 Remaining port work: have Vincent open the link and report what the page shows;
 a 40-column terminal, backspace and a break key are possible later items.
+
+## Copyright and licence (Vincent's rule)
+
+The repository is MIT licensed; `LICENSE` names Tholin (89Mods). Every text
+source file carries its notice in its own comment syntax: files created by
+89Mods and unchanged get Tholin's; files created by 89Mods and modified by us
+get Tholin's plus "Modifications Copyright (c) 2026 Vincent Crabtree"; files we
+wrote get Vincent's (the wording of `pBASIC65c02.asm`). Not covered: KiCad
+files, data files (`.hex`, `.bas`, `.txt`, `.patch`), `LICENSE`, `.gitignore`,
+`ASM/macros.txt` (the assembler reads every line without a leading tab as a
+macro name, so it cannot hold a comment) and the Mango One files (CC0, their
+own notices). `BASIC/tools/copyright.py` applies the notices (idempotent) and
+`--check` lists missing ones; the origin lists are inside it. The board copies
+in `mc14500_8bitworkshop/` come from `sync.sh`, so run `copyright.py`, then
+`sync.sh`. `sync.sh` v1.4 also copies `LICENSE` into that folder. Notice-only
+changes did not bump file versions. Vincent's own header lines ("By Vincent
+Crabtree, 2026.  MIT License", "Date: ...") in `mcbasic.asm`, `computer.v`
+and `tb.v` were kept; the script adds the formal notice above them.
+`LICENSE` itself still names only Tholin.
 
 ## Next steps, in order
 

@@ -1,4 +1,5 @@
 #!/bin/bash
+# Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # build.sh -- v1.1
 # Usage: build.sh <MC14500 dir of the repository>
 #   Builds the C# assembler with Mono's mcs into $ASMEXE (default

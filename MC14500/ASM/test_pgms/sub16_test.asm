@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; sub16_test.asm -- v1.0
 ; Usage: Phase 3 math-library building block. Validates a 16-bit
 ; subtract-with-borrow-chain built from the existing 8-bit sub/suc

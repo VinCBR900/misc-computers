@@ -1,3 +1,7 @@
+<!--
+  Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+-->
+
 # MC14500 Tiny BASIC port — handover
 
 For: Vincent. Project: porting a Tiny BASIC interpreter (in pBASIC's

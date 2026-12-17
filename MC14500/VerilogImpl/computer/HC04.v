@@ -1,3 +1,4 @@
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 module hc04 (
 	input A0,
 	output Y0,

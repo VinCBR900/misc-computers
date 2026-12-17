@@ -1,3 +1,4 @@
+; Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 testval1 equ 170
 testval2  equ 85
 testval3 equ 115

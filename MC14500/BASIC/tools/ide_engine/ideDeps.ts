@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 // ============================================================================
 // ideDeps.ts -- v1.0
 //

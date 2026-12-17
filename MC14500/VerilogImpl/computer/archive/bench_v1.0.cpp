@@ -1,3 +1,4 @@
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
 #include "Vtb.h"
 #include "verilated.h"
 #include <iostream>

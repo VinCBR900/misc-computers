@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; dispatch_test2.asm -- v1.0
 ; Usage: Phase 3 statement-dispatch test for the MC14500 Tiny BASIC port.
 ; Corrects dispatch_test.asm's dispatch algorithm to match pBASIC's real

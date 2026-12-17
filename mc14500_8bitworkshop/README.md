@@ -1,3 +1,7 @@
+<!--
+  Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+-->
+
 # MC14500 Tiny BASIC on the 8bitworkshop Verilog simulator
 
 The gate-level MC14500 computer from `MC14500/VerilogImpl` (74xx logic, one
@@ -79,6 +83,7 @@ limitations.
 | `sync.sh` | refreshes the copies, the ROM images and the RAM preload images |
 | `tb_8bw/` | tests in plain Verilator (not imported by the IDE); `check_ide_deps.py` runs the IDE's file scan |
 | `archive/` | earlier versions of `mc14500_top.v` and `sync.sh` (not imported by the IDE) |
+| `LICENSE` | copy of the repository's MIT licence (the IDE ignores it) |
 
 ## Showcase preload
 
@@ -124,5 +129,9 @@ KiCad files in this repository are not updated.
 
 ## Licence
 
-`mc14500_top.v` and the board follow the repository licence (MIT). The three
-Mango One files are CC0.
+MIT, as the repository (`LICENSE`, copied here by `sync.sh`): the board files
+and `HC*.v`/`HY6116A.v`/`MC14500.v` are Copyright (c) 2023 Tholin (89Mods),
+`computer.v` also has modifications by Vincent Crabtree (2026), and
+`mc14500_top.v`, the tests and the scripts are Copyright (c) 2026 Vincent
+Crabtree. The three Mango One files (`font_cp437_8x8.v`, `hvsync_generator.v`,
+`signetics_term.v`) are CC0.

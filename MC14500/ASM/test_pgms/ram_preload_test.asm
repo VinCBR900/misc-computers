@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; ram_preload_test.asm -- v1.0
 ; Usage: checks the testbench's +ram=<file> preload (tb.v v1.3): the bytes in the
 ; hex image, given in LOGICAL (page, offset) order, must be read back by the

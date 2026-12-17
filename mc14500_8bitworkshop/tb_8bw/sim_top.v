@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 /*
  * ============================================================================
  * sim_top.v -- v1.0

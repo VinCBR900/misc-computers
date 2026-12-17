@@ -1,3 +1,4 @@
+; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; rx_test.asm -- v1.0
 ; Usage: validates the v1.1 UART_rx addition. Waits for one byte on the
 ; new async serial input (I/O address 10), then echoes it straight back

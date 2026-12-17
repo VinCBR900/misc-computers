@@ -1,3 +1,8 @@
+<!--
+  Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
+  Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+-->
+
 # misc-computers
 Misc microcomputer projects I’ve built. More info @ https://tholin.dev/misc_comps
 
