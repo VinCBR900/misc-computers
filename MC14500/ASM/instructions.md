@@ -11,25 +11,23 @@
   CR as `F2` and variables as `FF` after `ldr mar,dia`. Previous text archived
   as `archive/instructions_pre_rr.md`.
 - v1.3: added `pagr [reg]`, a register-driven page select
-  (see after `page [page]`). No existing macro changed. `macros.txt` before
-  this revision is archived as `archive/macros_pre_pagr.txt`.
-  Validated by `test_pgms/page_ptr_test.asm`.
+  (see after `page [page]`). Validated by `test_pgms/page_ptr_test.asm`.
 - v1.2: added a software call stack so routines can nest and
   recurse: `callb [addr]`, `returnb`, `enter`, `leave` (see "Software call
-  stack" below, after `return`). No existing macro changed. `macros.txt`
-  before this revision is archived as `archive/macros_pre_stack.txt`.
-  `enter` expands the call-slot write inline instead of wrapping `callb`
-  because the assembler only resolves `[next]` for macros invoked directly
-  from a source line (a nested macro gets nextAddress -1 and fails).
+  stack" below, after `return`). `enter` expands the call-slot write inline
+  instead of wrapping `callb` because the assembler only resolves `[next]`
+  for macros invoked directlyfrom a source line (a nested macro gets
+  nextAddress -1 and fails).
 - v1.1: added `page [page]` (RAM page-select, see Registers)
   and `rxdelh` / `rxdel` / `rxbit` (async serial receive primitives, see
-  the serial I/O section below). Changes by Vincent, for the MC14500 Tiny
-  BASIC port. `macros.txt` itself can't hold a comment header -- its parser
+  the serial I/O section below).
+- v1.0: original 89Mods documentation.
+
+**Note**: `macros.txt` itself can't hold a comment header -- its parser
   treats any non-tab-indented, non-empty line as the start of a new macro
   definition -- so version history for the macro set is tracked here
   instead.
-- v1.0: original 89Mods documentation.
-
+  
 # Registers
 
 To make processing of 8-bit words possible, several 8-bit wide shift-registers exist in this MC14500 computer. Accessing them will shift in or out data one bit at a time, LSB first, allowing for bit-serial processing of data. These are:
