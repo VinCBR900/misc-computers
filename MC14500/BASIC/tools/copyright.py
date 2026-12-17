@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
-# copyright.py -- v1.0
+# copyright.py -- v1.1
 #
 # WHAT: puts the right copyright notice at the top of every text source file of
-#   the MC14500 work, in the file's own comment syntax, and checks that it is
-#   there. Origin decides the notice (the repository is MIT licensed, LICENSE
+#   the MC14500 work (the directories MC14500/ and mc14500_8bitworkshop/ ONLY:
+#   the repository also holds other projects by Tholin that we did not touch, and
+#   the root README.md, LICENSE and .gitignore are not covered), in the file's own
+#   comment syntax, and checks that it is there. Origin decides the notice (the repository is MIT licensed, LICENSE
 #   names Tholin / 89Mods):
 #     tholin   file created by 89Mods/Tholin and not changed by us
 #              "Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE"
 #     both     file created by 89Mods/Tholin and modified by us (the Tholin line
 #              plus "Modifications Copyright (c) 2026 Vincent Crabtree, ...")
 #     vincent  file written by us (the wording already used in pBASIC65c02.asm)
+#     cc0      Mango One file (Steven E. Hugg / 8bitworkshop, CC0), copied unchanged:
+#              an attribution line, not a Vincent Crabtree copyright
 #   Every tracked file not listed in THOLIN or BOTH below counts as "vincent".
 #   Not touched: KiCad files, data files (.hex .bas .txt .patch), LICENSE,
 #   .gitignore, ASM/macros.txt (the assembler reads every line of it that does
-#   not start with a tab as a macro name, so it cannot carry a comment), the
-#   Mango One files in mc14500_8bitworkshop (CC0, their own notices), and the
+#   not start with a tab as a macro name, so it cannot carry a comment), and the
 #   board copies in mc14500_8bitworkshop (sync.sh copies them from MC14500/).
 #   Archived old versions follow their live file (see BOTH / THOLIN).
 # USAGE: python3 copyright.py            add missing notices (idempotent)
@@ -26,6 +29,9 @@
 # OUTPUT: one line per changed (or, with --check, missing) file and a summary.
 #
 # HISTORY
+#   v1.1 -- only MC14500/ and mc14500_8bitworkshop/ (the root README.md is no longer
+#           covered); Mango One files get an attribution line. Old version in
+#           archive/copyright_v1.0.py.
 #   v1.0 -- first version.
 # ============================================================================
 import os, re, subprocess, sys
@@ -35,8 +41,11 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 L_THOLIN = "Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE"
 L_MODS = "Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE"
 L_VINCENT = "Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE"
+L_CC0 = "Mango One (https://github.com/8bitworkshop/mango_one) by Steven E. Hugg / 8bitworkshop, CC0 1.0 Universal (public domain dedication), unchanged apart from this line"
 CORE_THOLIN = "Copyright (c) 2023 Tholin"
 CORE_VINCENT = "Copyright (c) 2026 Vincent Crabtree"
+CORE_CC0 = "Mango One"
+ROOTS = ("MC14500/", "mc14500_8bitworkshop/")
 
 # files created by 89Mods/Tholin, unchanged (the upstream commit 88930ac holds them)
 THOLIN = """
@@ -74,7 +83,6 @@ MC14500/VerilogImpl/mc14500/test.py
 
 # files created by 89Mods/Tholin and modified by us (and their archived versions)
 BOTH = """
-README.md
 MC14500/ASM/instructions.md
 MC14500/ASM/archive/instructions_pre_pagr.md
 MC14500/ASM/archive/instructions_pre_rr.md
@@ -88,15 +96,19 @@ MC14500/VerilogImpl/computer/archive/tb_v1.2.v
 MC14500/VerilogImpl/computer/archive/tb_v1.3.v
 """.split()
 
+# Mango One files (CC0) in the 8bitworkshop folder
+CC0 = """
+mc14500_8bitworkshop/font_cp437_8x8.v
+mc14500_8bitworkshop/hvsync_generator.v
+mc14500_8bitworkshop/signetics_term.v
+""".split()
+
 # never touched (see the header)
 SKIP_EXT = (".hex", ".bas", ".txt", ".patch", ".kicad_sch", ".kicad_pcb", ".pdf", ".exe")
 SKIP_FILES = set("""
 LICENSE
 .gitignore
 MC14500/ASM/macros.txt
-mc14500_8bitworkshop/font_cp437_8x8.v
-mc14500_8bitworkshop/hvsync_generator.v
-mc14500_8bitworkshop/signetics_term.v
 """.split())
 # copies made by mc14500_8bitworkshop/sync.sh from the files in MC14500/
 COPIES = set("""
@@ -104,13 +116,17 @@ HC00.v HC04.v HC08.v HC138.v HC163.v HC164.v HC165.v HC175.v HC244.v HC259.v HC3
 HC4051.v HC74.v HY6116A.v MC14500.v computer.v
 """.split())
 
-# origin(path): "tholin", "both", "vincent" or None (not handled), path relative to the repository root
+# origin(path): "tholin", "both", "vincent", "cc0" or None (not handled), path relative to the repository root
 # Inputs: path.  Outputs: the origin string.  Clobbers: none.
 def origin(path):
+    if not path.startswith(ROOTS):
+        return None
     if path in SKIP_FILES or os.path.basename(path) == "LICENSE" or path.startswith("MC14500/KiCad/") or path.endswith(SKIP_EXT):
         return None
     if path.startswith("mc14500_8bitworkshop/") and os.path.basename(path) in COPIES and "/" not in path[len("mc14500_8bitworkshop/"):]:
         return None
+    if path in CC0:
+        return "cc0"
     if path in THOLIN:
         return "tholin"
     if path in BOTH:
@@ -134,17 +150,16 @@ def style(path):
 
 # notice_lines(org): the notice text lines for an origin.  Inputs: org.  Outputs: list of str.  Clobbers: none.
 def notice_lines(org):
-    return {"tholin": [L_THOLIN], "both": [L_THOLIN, L_MODS], "vincent": [L_VINCENT]}[org]
+    return {"tholin": [L_THOLIN], "both": [L_THOLIN, L_MODS], "vincent": [L_VINCENT], "cc0": [L_CC0]}[org]
 
 # missing(text, org): the notice lines whose copyright holder is not named in the first 40 lines.
 # Inputs: file text, origin.  Outputs: list of str (empty if complete).  Clobbers: none.
 def missing(text, org):
     head = "\n".join(text.split("\n")[:40])
-    need = {"tholin": [CORE_THOLIN], "both": [CORE_THOLIN, CORE_VINCENT], "vincent": [CORE_VINCENT]}[org]
     out = []
     for line in notice_lines(org):
-        core = CORE_THOLIN if CORE_THOLIN in line else CORE_VINCENT
-        if core in need and core not in head:
+        core = CORE_THOLIN if CORE_THOLIN in line else CORE_CC0 if CORE_CC0 in line else CORE_VINCENT
+        if core not in head:
             out.append(line)
     return out
 
@@ -165,7 +180,7 @@ def insert(text, lines, sty):
 # tracked_files(): the files git tracks under the paths this script covers.
 # Inputs: none.  Outputs: sorted list of repository-relative paths.  Clobbers: none.
 def tracked_files():
-    out = subprocess.run(["git", "-C", REPO, "ls-files", "MC14500", "mc14500_8bitworkshop", "README.md"],
+    out = subprocess.run(["git", "-C", REPO, "ls-files", "MC14500", "mc14500_8bitworkshop"],
                          capture_output=True, text=True, check=True).stdout.split("\n")
     return sorted(p for p in out if p)
 

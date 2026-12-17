@@ -567,22 +567,25 @@ a 40-column terminal, backspace and a break key are possible later items.
 
 ## Copyright and licence (Vincent's rule)
 
-The repository is MIT licensed; `LICENSE` names Tholin (89Mods). Every text
-source file carries its notice in its own comment syntax: files created by
-89Mods and unchanged get Tholin's; files created by 89Mods and modified by us
-get Tholin's plus "Modifications Copyright (c) 2026 Vincent Crabtree"; files we
-wrote get Vincent's (the wording of `pBASIC65c02.asm`). Not covered: KiCad
-files, data files (`.hex`, `.bas`, `.txt`, `.patch`), `LICENSE`, `.gitignore`,
-`ASM/macros.txt` (the assembler reads every line without a leading tab as a
-macro name, so it cannot hold a comment) and the Mango One files (CC0, their
-own notices). `BASIC/tools/copyright.py` applies the notices (idempotent) and
+The repository is MIT licensed; `LICENSE` names Tholin (2023) and Vincent
+Crabtree (2026). The repository also holds other projects by Tholin that we did
+not touch, so notices go ONLY on the text source files in `MC14500/` and
+`mc14500_8bitworkshop/` (not the root README, `LICENSE`, `.gitignore`), each in
+its own comment syntax: files created by 89Mods and unchanged get Tholin's;
+files created by 89Mods and modified by us get Tholin's plus "Modifications
+Copyright (c) 2026 Vincent Crabtree"; files we wrote get Vincent's (the wording
+of `pBASIC65c02.asm`); the three Mango One files (CC0) get an attribution line
+to Steven E. Hugg / 8bitworkshop, not a Vincent copyright. Not covered: KiCad
+files, data files (`.hex`, `.bas`, `.txt`, `.patch`) and `ASM/macros.txt` (the
+assembler reads every line without a leading tab as a macro name, so it cannot
+hold a comment). `BASIC/tools/copyright.py` applies the notices (idempotent) and
 `--check` lists missing ones; the origin lists are inside it. The board copies
 in `mc14500_8bitworkshop/` come from `sync.sh`, so run `copyright.py`, then
-`sync.sh`. `sync.sh` v1.4 also copies `LICENSE` into that folder. Notice-only
-changes did not bump file versions. Vincent's own header lines ("By Vincent
-Crabtree, 2026.  MIT License", "Date: ...") in `mcbasic.asm`, `computer.v`
-and `tb.v` were kept; the script adds the formal notice above them.
-`LICENSE` names both: Tholin (2023) and Vincent Crabtree (2026).
+`sync.sh` (v1.4 also copies `LICENSE` into that folder). Notice-only changes did
+not bump file versions. Vincent's own header lines ("By Vincent Crabtree, 2026.
+MIT License", "Date: ...") in `mcbasic.asm`, `computer.v` and `tb.v` were kept;
+the script adds the formal notice above them. The root README says that only the
+MC14500 files were touched.
 
 ## Next steps, in order
 

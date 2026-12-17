@@ -134,4 +134,5 @@ and `HC*.v`/`HY6116A.v`/`MC14500.v` are Copyright (c) 2023 Tholin (89Mods),
 `computer.v` also has modifications by Vincent Crabtree (2026), and
 `mc14500_top.v`, the tests and the scripts are Copyright (c) 2026 Vincent
 Crabtree. The three Mango One files (`font_cp437_8x8.v`, `hvsync_generator.v`,
-`signetics_term.v`) are CC0.
+`signetics_term.v`) are CC0, by Steven E. Hugg / 8bitworkshop; each carries an
+attribution line.
