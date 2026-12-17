@@ -1,11 +1,11 @@
 ; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 ; mcbasic.asm -- v1.0
-; MC14500 Tiny BASIC (pBASIC-derived). Assemble from the ASM directory:
+; MC14500 Tiny BASIC. Assemble from the ASM directory:
 ;     mono asm.exe interp/mcbasic.asm
 ;
-; By Vincent Crabtree, 2026.  MIT License
-; Date:    Dec 2026
-;
+; Ported from  PicoBASIC6502 v2.1
+; https://github.com/VinCBR900/65c02-Tiny-BASIC
+; 
 ; Usage: serial terminal on the UART (UART_rx = I/O 10). The prompt is "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
@@ -28,6 +28,7 @@
 ;     END                   stop the program
 ;     NEW                   erase the program (variables are kept)
 ;     LIST                  print the program (it does not stop a run)
+;
 ; <expr>: decimal numbers, variables A-Z, one unary minus, parentheses (5
 ; deep), binary + - * / = < strictly left to right (no precedence); = and <
 ; yield -1 (true) or 0; < is a signed compare; / truncates toward zero.
