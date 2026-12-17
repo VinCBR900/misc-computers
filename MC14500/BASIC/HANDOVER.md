@@ -1,4 +1,4 @@
-# MC14500 Tiny BASIC port — handover (v3.1, interpreter V1.0)
+# MC14500 Tiny BASIC port — handover (v3.2, interpreter V1.0)
 
 For: Vincent (VinCBR900). Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -6,7 +6,7 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
@@ -455,7 +455,7 @@ Tools: `BASIC/tools/perf/prof.py` (per-routine instruction counts from `+pctrace
 `BASIC/tools/perf/progrun.py` (program -> `+ram=` image, typed lines, expected
 transcript; clock count = "idle for N clks (at clk X)" gives X - N).
 
-## 8bitworkshop port (built; browser page not yet seen)
+## 8bitworkshop port (built; first browser run done by Vincent)
 
 Rule (Vincent): the Verilog models a real hardware design that could have been
 built in the 1970s. Verilog special constructs (`$readmemh`, `initial`, test
@@ -473,12 +473,15 @@ the fork's DEFAULT branch must contain it (merge `basic-v1.0` into `main`, or
 make `basic-v1.0` the default branch). The fork's root `README.md` has the
 link the IDE reads for the main file. Import URL:
 `https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v`
-(unverified in a browser: the site was not reachable from the sandbox).
+(the sandbox cannot reach the site; Vincent ran the page: typing, LIST and NEW
+worked and exposed the keyboard problem in finding 5).
 
-Parts: `mc14500_top.v` v0.3 (top; `uart_tx_capture`, `char_fifo`, `uart_rx_gen`,
-keyboard shim with a 131072-clock warm-up, upper-case conversion `UPPER=1`),
+Parts: `mc14500_top.v` v0.5 (top; `uart_tx_capture`, `char_fifo`, `uart_rx_gen`,
+keyboard shim with a 131072-clock warm-up, control-code filter, upper-case
+conversion `UPPER=1`, showcase preload),
 Mango One's `hvsync_generator.v`, `font_cp437_8x8.v`, `signetics_term.v` (CC0),
-`mcbasic.hex` (ROM image), `tb_8bw/` (plain-Verilator wrapper `sim_top.v`,
+`mcbasic.hex` (production ROM), `mcbasic_demo.hex` (demo ROM loaded by the
+project), `ram_pbasic.hex` / `ram_features.hex` (RAM preload images), `tb_8bw/` (plain-Verilator wrapper `sim_top.v`,
 driver `sim_8bw.cpp`, `build.sh`, `check.py`), `README.md`.
 
 Findings worth keeping:
@@ -501,10 +504,30 @@ Findings worth keeping:
    evaluation order and the CPU never starts); the harness reads signals via
    hierarchical references in `sim_top.v` instead.
 4. The terminal is 32 x 30 visible rows; typing past column 32 wraps.
+5. The IDE sends a key event for the modifier keys themselves (`keycode` is
+   set on every keydown: Shift 0x10 before each shifted character, Ctrl 0x11,
+   Alt 0x12, Caps Lock 0x14; for keys with no single-character `e.key` it
+   passes `keyCode`, so arrows and function keys arrive as printable
+   characters). With only LF filtered, 0x10 reached the interpreter: `A=A*2`
+   left A unchanged, `PRINT "HELLO"` gave `!0`, and a program with shifted
+   characters LISTed normally (the terminal draws nothing for codes below 32)
+   but gave `!0` at RUN. Fixed in top v0.5: only CR and codes >= 32 (not 127)
+   reach the FIFO. Tests: `tb_8bw/check_keys.py`, `runset.py keys`.
+6. Showcase preload (simulation-only, like the testbench's `+ram=`): the top
+   `$readmemh`s `ram_pbasic.hex` (pBASIC's showcase with the Mandelbrot; edit
+   `RAMFILE` for `ram_features.hex`) into the 6116 model's memory array
+   (hierarchical target `board.U21_ram.memory`; works in Verilator 5 and in the
+   IDE engine) and loads the demo ROM, whose cold start skips `call newprog`.
+   `NO_SHOWCASE` selects the production ROM and an empty store (the test
+   builds do). Images: `sync.sh` runs `BASIC/tools/mk_8bw_ram.py`
+   (bit-reversed 6116 order). Both showcases do not fit together (1792-byte
+   program store). The Mandelbrot is far too slow to finish (see above).
 
 Verification done (all with computer.v v1.2):
 - native Verilator 5: `regress.sh` 22/22; `tb_8bw/check.py` for `imm`, `prog`,
   `arith`, `paren`, `ask` (TX bytes and screen contents match the models);
+  `check_show.py pbasic` (preload + LIST + RUN prefix); `check_keys.py`
+  (modifier codes; it failed before top v0.5);
 - the IDE's own toolchain headless (`BASIC/tools/ide_engine/`, see its
   `setup.sh` and `runset.py`): all five sets give byte-identical TX, each run at least
   once with random power-up state (SEED=1 arith/ask/prog/paren, SEED=2 imm,
@@ -512,7 +535,9 @@ Verification done (all with computer.v v1.2):
   2523 bytes); a glitch scan over a 7M-clock typed
   session found only the benign `U4C_8` glitch.
 Not done: seeing the page in a real browser (frame rendering was checked in
-the headless engine only); `show`, `oom`, `stress` sets through the IDE engine.
+the headless engine only); `show`, `oom`, `stress` sets through the IDE engine (the showcase preload and
+the modifier-key case are covered by `runset.py show-pbasic`, `show-features`,
+`keys`).
 
 Tools: `BASIC/tools/ide_engine/` — `setup.sh` (clone IDE, npm, bundle),
 `vxml.js` (the IDE's Verilator -> XML), `wasmsim.ts` (headless run, many env
