@@ -2,6 +2,9 @@
 ; MC14500 Tiny BASIC (pBASIC-derived). Assemble from the ASM directory:
 ;     mono asm.exe interp/mcbasic.asm
 ;
+; By Vincent Crabtree, 2026.  MIT License
+; Date:    Dec 2026
+;
 ; Usage: serial terminal on the UART (UART_rx = I/O 10). The prompt is "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
@@ -97,8 +100,7 @@
 ;   v1.0 -- release label only (no code change from v0.5): functionally
 ;           equivalent to pBASIC65c02 (all its statements and operators,
 ;           plus errors !0 and !3, a 40-character line limit, parentheses).
-;           Speed work (GOTO line cache, cheaper call/return) is deferred to
-;           later versions; see HANDOVER.md "Optimisation plan".
+
 
 T0LO equ 0
 T0HI equ 1
