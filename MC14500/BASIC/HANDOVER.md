@@ -4,7 +4,7 @@
 
 # MC14500 Tiny BASIC port — handover (v3.4, interpreter V1.0)
 
-For: Vincent (VinCBR900). Project: porting a Tiny BASIC interpreter (pBASIC
+Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 (github.com/89Mods/misc-computers/tree/main/MC14500).
 
@@ -55,7 +55,7 @@ shows every change). Paths below are from the repository root.
 4. If any file you expect is missing, ask Vincent before rebuilding anything
    from memory (his standing rule).
 
-## Decisions (all Vincent's unless marked)
+## Decisions 
 
 Carried over from v1:
 - RAM: full 2 KB through a page-select register (8 pages x 256 bytes), not
@@ -75,7 +75,7 @@ Carried over from v1:
   statement set. `P=5` is assignment, `PR` is PRINT (`dispatch_test2.asm`).
 
 New this session:
-- **Page-0 map (approved by Vincent: "proceed"):**
+- **Page-0 map**
 
   | Address | Name | Purpose |
   |---|---|---|
