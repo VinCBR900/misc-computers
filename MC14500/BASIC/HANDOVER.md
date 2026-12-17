@@ -1,4 +1,4 @@
-# MC14500 Tiny BASIC port — handover (v3.2, interpreter V1.0)
+# MC14500 Tiny BASIC port — handover (v3.3, interpreter V1.0)
 
 For: Vincent (VinCBR900). Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -6,7 +6,7 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
@@ -476,7 +476,7 @@ link the IDE reads for the main file. Import URL:
 (the sandbox cannot reach the site; Vincent ran the page: typing, LIST and NEW
 worked and exposed the keyboard problem in finding 5).
 
-Parts: `mc14500_top.v` v0.5 (top; `uart_tx_capture`, `char_fifo`, `uart_rx_gen`,
+Parts: `mc14500_top.v` v0.6 (top; `uart_tx_capture`, `char_fifo`, `uart_rx_gen`,
 keyboard shim with a 131072-clock warm-up, control-code filter, upper-case
 conversion `UPPER=1`, showcase preload),
 Mango One's `hvsync_generator.v`, `font_cp437_8x8.v`, `signetics_term.v` (CC0),
@@ -515,13 +515,27 @@ Findings worth keeping:
    reach the FIFO. Tests: `tb_8bw/check_keys.py`, `runset.py keys`.
 6. Showcase preload (simulation-only, like the testbench's `+ram=`): the top
    `$readmemh`s `ram_pbasic.hex` (pBASIC's showcase with the Mandelbrot; edit
-   `RAMFILE` for `ram_features.hex`) into the 6116 model's memory array
+   the file name in that call for `ram_features.hex`) into the 6116 model's memory array
    (hierarchical target `board.U21_ram.memory`; works in Verilator 5 and in the
    IDE engine) and loads the demo ROM, whose cold start skips `call newprog`.
    `NO_SHOWCASE` selects the production ROM and an empty store (the test
    builds do). Images: `sync.sh` runs `BASIC/tools/mk_8bw_ram.py`
    (bit-reversed 6116 order). Both showcases do not fit together (1792-byte
    program store). The Mandelbrot is far too slow to finish (see above).
+7. The IDE sends a tool only the files its own dependency scan reaches from
+   the main file (`src/common/toolmeta.ts` `VERILOG_INCLUDE_PATTERNS`, run line
+   by line on the raw text): `` `include "x" `` and `$readmemh("x"` /
+   `$readmemb("x"` with the quoted name directly after the bracket. Top v0.4 and
+   v0.5 named the ROM/RAM files through a macro (`$readmemh(`ROMFILE, rom)`),
+   so the IDE never sent `mcbasic_demo.hex` and stopped with `no file
+   "mcbasic_demo.hex" for $readmem` (Vincent's report after merging PR #2).
+   The headless runners had hidden it by giving the simulator the whole folder.
+   Fixed in top v0.6 (literal names inside `ifdef NO_SHOWCASE`/`else`). Guards:
+   `runset.py` v1.4 deletes every file the scan does not reach from its project
+   copy (`ideDeps.ts` uses the IDE's own `resolveDependencies`; reproduced the
+   exact error with the v0.5 top, passes with v0.6), and
+   `tb_8bw/check_ide_deps.py` (also run by `sync.sh check`) does the same scan in
+   plain Python and fails on a non-literal `$readmem` name.
 
 Verification done (all with computer.v v1.2):
 - native Verilator 5: `regress.sh` 22/22; `tb_8bw/check.py` for `imm`, `prog`,
@@ -540,8 +554,8 @@ the modifier-key case are covered by `runset.py show-pbasic`, `show-features`,
 `keys`).
 
 Tools: `BASIC/tools/ide_engine/` — `setup.sh` (clone IDE, npm, bundle),
-`vxml.js` (the IDE's Verilator -> XML), `wasmsim.ts` (headless run, many env
-switches), `passtrace.ts` (signals after every internal eval pass),
+`vxml.js` (the IDE's Verilator -> XML), `ideDeps.ts` (the IDE's dependency
+scan), `wasmsim.ts` (headless run, many env switches), `passtrace.ts` (signals after every internal eval pass),
 `glitchscan.ts`, `runset.py` (type a test set, compare TX).
 
 Remaining port work: have Vincent open the link and report what the page shows;
