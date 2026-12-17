@@ -3,6 +3,8 @@
 /*
  * ============================================================================
  * MC14500 "computer" top-level (discrete 74xx TTL logic model) -- v1.2
+ * By Vincent Crabtree, 2026.  MIT License
+ * Date:    Nov 2026
  *
  * Originally from 89Mods/misc-computers (MIT licensed),
  * MC14500/VerilogImpl/computer/computer.v.
@@ -11,7 +13,7 @@
  *   Gate-level model of the full 74xx-TTL computer built around a single
  *   MC14500 1-bit ICU: program counter / ROM interface, the mar/dob/dia/dib
  *   "registers" (bit-serial shift registers), the 8-bit addressable
- *   scratchpad, and the external HY6116A data RAM.
+ *   scratchpad, and the external 6116 data RAM.
  *
  * CHANGES IN v1.2 (this revision):
  *   - Glitch-free DIA/DIB parallel-load strobes. The hc165 load pins
@@ -25,8 +27,8 @@
  *     order than Verilator 5 (the 8bitworkshop IDE) hit it and load DIA with
  *     stale RAM data. The strobe is now gated with S0_win = CLK2_b & CLK1_b
  *     (high only in phase S0, after the decode has been stable for three
- *     phases, closing as CLK1 rises). It uses the spare AND gate U26-1 of the
- *     existing 74HC08 (no new package). The load itself is unchanged: the
+ *     phases, closing as CLK1 rise, using the spare AND gate U26-1 of the
+ *     existing 74HC08. The load itself is unchanged: the
  *     old pulses in S1 and S0 loaded the same data, the S0 pulse is the one
  *     that remains.
  *     (74HC08 pin numbers, for a schematic or build: U26 pins 4/5 =
@@ -34,23 +36,13 @@
  *     place of CLK2_b. The KiCad files in this repo are not updated.)
  *
  * CHANGES IN v1.1:
- *   - RAM expanded from 256B to the full 2KB the HY6116A actually has, via
- *     a new dedicated 3-bit page-select latch (U_page), OR'd onto MAR as
- *     the RAM's top 3 address lines instead of being tied low. Written via
- *     I/O addresses 5, 6, 7 -- previously-unconnected outputs (IO_mux[5:7])
- *     of the existing low-bank decoder (U15). NOTE: an earlier version of
- *     this change reused scratchpad bits 3-5 (addresses 11-13) instead --
- *     DO NOT do that, they are the `adc` macro's internal full-adder
- *     scratch bits, confirmed by simulation to corrupt RAM addressing
- *     during ordinary arithmetic. See macros.txt: `page $a`. MAR itself,
- *     and every macro that uses it (ldi mar, str, loda, lodb, ldmi,
- *     ldr mar,[reg]), is unchanged -- a page is selected explicitly, then
- *     addressed exactly as before.
- *   - Added UART_rx, an async serial input pin, for receiving a byte from
- *     an external host (keyboard/terminal). Wired into the scratchpad read
- *     mux at I/O address 10 (scratchpad bit 2), replacing that channel's
- *     previous read-back-of-what-was-written behaviour with a live read of
- *     the external pin. See macros.txt: `rxdelh`, `rxdel`, `rxbit`.
+ *   - RAM expanded from 256B to the 6116s full 2KB via a new dedicated 3bit
+ *	   page-select latch (U_page), OR'd onto MAR for RAM's top address bits
+ *	   instead low. Uses I/O addresses 5, 6, 7, previously unconnected.
+ *     An earlier version of reused scratchpad bits 3-5 but this crashed as
+ *     used for `adc` macro's internal full.
+ *   - Added async serial input pin UART_rx for terminal input. Wired into 
+ *     scratchpad read mux at I/O address 10 (scratchpad bit 2)
  *     NOTE: the bit-period delay macros (`rxdelh`/`rxdel`) use placeholder
  *     NOP counts and have not been calibrated against a real target clock
  *     frequency -- see accompanying notes.
@@ -59,11 +51,11 @@
  *   v1.2  -- glitch-free DIA/DIB load strobes (see CHANGES IN v1.2); verified
  *            by the 22-program regression and by running the interpreter on
  *            the 8bitworkshop IDE's own simulator.
+ *   v1.1  -- page-select RAM + UART_rx, for MC14500 Tiny BASIC port. 
+ *			  Regression-tested in simulation against 89Mods original 
+ *			  mandelbrot.asm ROM image (unchanged output) plus new rx_test.asm
+ *			  exercising both additions.
  *   v1.0  -- original 89Mods design (256B RAM, TX-only serial)
- *   v1.1  -- page-select RAM + UART_rx, for Vincent's
- *            MC14500 Tiny BASIC port. Regression-tested in simulation
- *            against the original mandelbrot.asm ROM image (unchanged
- *            output) plus a new rx_test.asm exercising both additions.
  * ============================================================================
  */
 
