@@ -6,7 +6,7 @@
 
 The gate-level MC14500 computer from `MC14500/VerilogImpl` (74xx logic, one
 MC14500 ICU, 2 KB 6116 RAM) running the MC14500 Tiny BASIC interpreter
-(`MC14500/ASM/interp/mcbasic.asm`) in the [8bitworkshop](https://8bitworkshop.com)
+(`MC14500/ASM/interp/mcbasic.asm`) in the [8bitworkshop]([https://8bitworkshop.com](https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v)
 IDE, with the IDE's keyboard and a 32-column green text display.
 
 The CPU board is the real netlist, not a behavioural stand-in. Only the ROM
