@@ -17,6 +17,12 @@ and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 
 ## Status in one line
 
+**V1.1 (size pass): `mcbasic.asm` v1.1 is 18,490 bytes (was 28,894), same
+behaviour, ~25-30% fewer clocks, regression 23/23.** See `size_report.md`;
+`ASM/instructions.md` v1.5 documents the macro changes (`call` 51 B, `eqli`
+9 B, new `_nz` / `jmpr` / `ldr1` / `cpw`). Byte counts and the 74-byte
+non-leaf cost quoted below are the v1.0 figures.
+
 **V1.0: feature-complete against pBASIC65c02** (`ASM/interp/mcbasic.asm`
 v1.0, 28,894 bytes of the 32,768 available, 3,874 free). Everything pBASIC
 has is there (`A=expr`, `PRINT`, `WR`, `ASK`, `IF`, `GOTO`, `RUN`, `END`,

@@ -3,10 +3,27 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.4
+# Macro / ISA documentation -- v1.5
 
 ## Changelog
-- v1.4 (this revision): documentation only, no macro changed: `ldi dob,[imm]`
+- v1.5 (this revision): code-size pass over `macros.txt` (interpreter ROM
+  28,894 -> 18,490 bytes together with `interp/mcbasic.asm` v1.1). No macro
+  changed meaning, but some contracts were tightened:
+  - `ldi dr` is 15 bits (PC bit 15 is not connected, ROM <= 32 KB);
+    `call`, `callb`, `enter` drop that bit and a redundant `ldi rr,1`
+    (56 -> 51 bytes); `return`/`returnb` 53 -> 52; `ldi dr` 17 -> 16;
+    `jmp`/`jz`/`jnz`/`jc`/`jnc` one byte shorter.
+  - `eqli` shrinks from 34 to 9 bytes. It still sets zf, but the register
+    is consumed (`ldk`/`ork`, see below) and dob is untouched.
+  - new: `jmpr`, `ldk`/`ork`/`cmk` (constant-bit helpers), flag-free `_nz`
+    variants of the arithmetic macros, `xri_nz`, `neg_nz`, `xor_nz`,
+    `suc_nz`, `sub_nz`, `ldr1`, `cpw`. All are exhaustively checked against
+    the originals by `BASIC/tools/macrocheck.py`; the original macro file is
+    kept as `archive/macros_pre_size.txt`.
+  - hardware test `test_pgms/macro_size_test.asm` covers `eqli` and the
+    `_nz` inc/dec/adi/sui family on the gate-level model.
+  Previous text archived as `archive/instructions_pre_size.md`.
+- v1.4: documentation only, no macro changed: `ldi dob,[imm]`
   requires RR = 1 on entry (see `ldi`). Found when the interpreter stored
   CR as `F2` and variables as `FF` after `ldr mar,dia`. Previous text archived
   as `archive/instructions_pre_rr.md`.
@@ -75,7 +92,7 @@ The `rtn` instruction of the MC14500 has been wired to clear the mar to 0, to ma
 
 ## ldi [reg],[imm]
 
-Loads immediate value into specified register. Immediate value is 8-bits wide, unless the register is the Destination Register.
+Loads immediate value into specified register. Immediate value is 8-bits wide, unless the register is the Destination Register, which is 15 bits wide: PC bit 15 is not connected (`rom_addr = PC[14:0]`), so ROM is limited to 32 KB and `ldi dr` / `call` / `jmp` need not write bit 15.
 
 Valid Registers: dr, mar, dob
 
@@ -93,11 +110,15 @@ Example: `ldmi 10,0`
 
 ## eqli [reg],[imm]
 
-Compares value in specified register against immediate value. Immediate value is 8-bits wide. Zero flag is set if both values are equal, and cleared otherwise. dob is not written do.
+Compares value in specified register against immediate value. Immediate value is 8-bits wide. Zero flag is set if both values are equal, and cleared otherwise. dob is not written to.
 
 Valid Registers: dia, dib
 
+Uses up specified register (it is read serially, as with `ldk`/`ork`)
+
 Affected flags: zf
+
+Size: 9 bytes (`ldk` of bit 0, `ork` of bits 1-7, then `stoc zf`); was 34.
 
 Example: `eqli dia,33`
 
@@ -153,7 +174,7 @@ Example: `tfr dib,0`
 
 ## call [addr]
 
-Backs up the address of following instruction into memory locations 255 (MSB) and 254 (LSB), then transfers program control to the specified address. Note that the location of the following instruction is determined during assembly, and hard-coded into the binary.
+Backs up the address of following instruction into memory locations 255 (MSB) and 254 (LSB), then transfers program control to the specified address. Note that the location of the following instruction is determined during assembly, and hard-coded into the binary. 51 bytes (15-bit addresses, see `ldi`).
 
 Overwrites registers: mar, dob
 
@@ -166,6 +187,8 @@ Returns to subroutine callee by reading a return address from the specified addr
 Overwrites registers: mar, dia
 
 Example: `return`
+
+52 bytes. `return` does not touch dob, so dob written before a `return` is still valid in the caller (but `call` overwrites dob, so dob can never be passed *into* a routine). It does not touch the flags either.
 
 ## Software call stack: callb [addr] / returnb / enter / leave
 
@@ -182,7 +205,7 @@ Page rule: all of the slots and the stack live on the currently selected page (t
 
 Overwrites registers (macros themselves): mar, dob, dr. The helpers additionally use dia, dib, cf and zf.
 
-Cost (assembled bytes, measured): `callb` 56, `enter` 56, `leave` 18, `returnb` 53, so each non-leaf routine pays 74 bytes; the helpers are one-off, `push_ret` 333 and `leave_ret` 343 (about 676 together).
+Cost (assembled bytes, measured): `callb` 51, `enter` 51, `leave` 17, `returnb` 52, so each non-leaf routine pays 68 bytes; the helpers are one-off, `push_ret` and `leave_ret` about 220 each in the interpreter (they use `sui_nz`/`adi_nz` and `ldr1`; the `stack_test.asm` reference versions are larger). Before v1.5: 56 / 56 / 18 / 53, 74 per routine, 333 and 343 for the helpers.
 
 Example: `a_routine:` / `enter` / `call something` / `leave`
 
@@ -573,3 +596,47 @@ Overwrites registers: dob
 Affected flags: zf
 
 Example: `inc_nc dia`
+
+# Size-oriented helper macros (v1.5)
+
+These were added to shrink the interpreter. All sizes are assembled bytes. The `_nz` ("no zero flag") variants compute exactly the same result as their namesake but do not update zf (and, where noted, cf); use them when the flag is dead, which is the common case when the result is just stored. Equivalence with the originals for every operand value is proven by `BASIC/tools/macrocheck.py`.
+
+## jmpr {addr}
+
+`jmp` without the leading `ldi rr,1`: 15 `sti` instructions into dr and the jump, 16 bytes (`jmp` is 17). RR must already be 1 -- after `ldmi`, `ldi mar`, `loda`, `lodb`, `ldi dr`, and so on, but not after `ldr mar,..` or the arithmetic macros. `BASIC/tools/marlint.py` checks the interpreter's uses.
+
+## ldk K,[reg] / ork K,[reg] / cmk K
+
+Constant-bit helpers: the first argument is one bit (0 or 1) of an immediate, selected in the macro bodies as `$a.N`. They are the building blocks of `eqli` and the `_nz` arithmetic.
+
+- `ldk 0,[reg]` = `ld [reg]`, `ldk 1,[reg]` = `ldc [reg]`: RR = "this bit of the register differs from the constant bit".
+- `ork 0,[reg]` = `or [reg]`, `ork 1,[reg]` = `orc [reg]`: the same, ORed into RR.
+- `cmk 0` = `and 13`, `cmk 1` = `orc 13`: combines RR with the scratch bit in I/O 13 for a carry chain; used by `aci_nz`/`sci_nz`.
+
+Each reads the register serially, so the register is consumed like any other `dia`/`dib` access.
+
+## inc_nz / dec_nz / incc_nz / decc_nz [reg]
+
+`inc`, `dec`, `incc`, `decc` without the zero-flag computation: 45 / 45 / 48 / 48 bytes (was 76 / 76 / 74 / 74). Result in dob; cf is still produced by the `c` variants.
+
+## adi_nz / sui_nz / aci_nz / sci_nz [reg],[imm]
+
+`adi`, `sui`, `aci`, `sci` without zf: 50 / 50 / 48 / 48 bytes (was 140 / 140 / 138 / 138).
+
+## sub_nz / suc_nz / neg_nz / xor_nz
+
+`sub`, `suc`, `neg`, `xor` without zf: 130 / 128 / 56 / 24 bytes (was 148 / 146 / 74 / 42).
+
+## xri_nz [reg],[imm]
+
+`xri` without zf: 16 bytes (was 42): `ldk [imm bit i],[reg]` then `sto dob`, eight times.
+
+## ldr1 mar,[reg]
+
+Like `ldr mar,[reg]`, but forces the low bit of the pointer to 1 (mar = value | 1) and leaves RR = 1. 17 bytes. Used to address the MSB byte of a word whose LSB address is even (the software stack, SP always even).
+
+## cpw {a},{b},{c},{d}
+
+Word copy: `loda a; cpy dia; str c; loda b; cpy dia; str d` -- copies RAM[a] to RAM[c] and RAM[b] to RAM[d]. 72 bytes. Takes four separate arguments because the assembler does not evaluate `a+1` inside a macro argument.
+
+Overwrites registers: mar, dia, dob (as `loda`/`str`).

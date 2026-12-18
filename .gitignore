@@ -12,6 +12,8 @@ obj_dir/
 __pycache__/
 MC14500/ASM/**/*.txt
 !MC14500/ASM/macros.txt
+# the pre-size-pass macro set, kept for macrocheck.py regression testing
+!MC14500/ASM/archive/macros_*.txt
 MC14500/ASM/interp/gen/
 # test images that must be tracked although *.hex is ignored
 !MC14500/ASM/test_pgms/ram_preload_test.hex

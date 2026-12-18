@@ -1,6 +1,5 @@
 ldi dr,$a
 	ldi rr,1
-	sti $a.15,dr
 	sti $a.14,dr
 	sti $a.13,dr
 	sti $a.12,dr
@@ -44,40 +43,15 @@ ldmi $a,$b
 	str
 
 eqli [inreg],$a
-	ldi rr,1
-	sto zf
-	ldi rr,$a.0
-	xnor [inreg]
-	and zf
-	sto zf
-	ldi rr,$a.1
-	xnor [inreg]
-	and zf
-	sto zf
-	ldi rr,$a.2
-	xnor [inreg]
-	and zf
-	sto zf
-	ldi rr,$a.3
-	xnor [inreg]
-	and zf
-	sto zf
-	ldi rr,$a.4
-	xnor [inreg]
-	and zf
-	sto zf
-	ldi rr,$a.5
-	xnor [inreg]
-	and zf
-	sto zf
-	ldi rr,$a.6
-	xnor [inreg]
-	and zf
-	sto zf
-	ldi rr,$a.7
-	xnor [inreg]
-	and zf
-	sto zf
+	ldk $a.0,[inreg]
+	ork $a.1,[inreg]
+	ork $a.2,[inreg]
+	ork $a.3,[inreg]
+	ork $a.4,[inreg]
+	ork $a.5,[inreg]
+	ork $a.6,[inreg]
+	ork $a.7,[inreg]
+	stoc zf
 
 udeli
 	nop
@@ -265,8 +239,7 @@ tfr dib,$a
 	lodb
 
 call $a
-	ldi rr,1
-	sti [next].15,dob
+	ldi mar,255
 	sti [next].14,dob
 	sti [next].13,dob
 	sti [next].12,dob
@@ -274,9 +247,8 @@ call $a
 	sti [next].10,dob
 	sti [next].9,dob
 	sti [next].8,dob
-	ldi mar,255
 	str
-	ldi rr,1
+	ldi mar,254
 	sti [next].7,dob
 	sti [next].6,dob
 	sti [next].5,dob
@@ -285,15 +257,13 @@ call $a
 	sti [next].2,dob
 	sti [next].1,dob
 	sti [next].0,dob
-	ldi mar,254
 	str
-	jmp $a
+	jmpr $a
 
 return $a,$b
 	ldi mar,$a
 	loda
 	ld dia
-	sto dr
 	ld dia
 	sto dr
 	ld dia
@@ -1861,8 +1831,7 @@ inc_nc [inreg]
 	sto 12
 
 callb $a
-	ldi rr,1
-	sti [next].15,dob
+	ldi mar,253
 	sti [next].14,dob
 	sti [next].13,dob
 	sti [next].12,dob
@@ -1870,9 +1839,8 @@ callb $a
 	sti [next].10,dob
 	sti [next].9,dob
 	sti [next].8,dob
-	ldi mar,253
 	str
-	ldi rr,1
+	ldi mar,252
 	sti [next].7,dob
 	sti [next].6,dob
 	sti [next].5,dob
@@ -1881,16 +1849,14 @@ callb $a
 	sti [next].2,dob
 	sti [next].1,dob
 	sti [next].0,dob
-	ldi mar,252
 	str
-	jmp $a
+	jmpr $a
 
 returnb
 	return 253,252
 
 enter
-	ldi rr,1
-	sti [next].15,dob
+	ldi mar,253
 	sti [next].14,dob
 	sti [next].13,dob
 	sti [next].12,dob
@@ -1898,9 +1864,8 @@ enter
 	sti [next].10,dob
 	sti [next].9,dob
 	sti [next].8,dob
-	ldi mar,253
 	str
-	ldi rr,1
+	ldi mar,252
 	sti [next].7,dob
 	sti [next].6,dob
 	sti [next].5,dob
@@ -1909,9 +1874,8 @@ enter
 	sti [next].2,dob
 	sti [next].1,dob
 	sti [next].0,dob
-	ldi mar,252
 	str
-	jmp push_ret
+	jmpr push_ret
 
 leave
 	jmp leave_ret
@@ -1923,3 +1887,607 @@ pagr [inreg]
 	sto 6
 	ld [inreg]
 	sto 7
+
+jmpr $a
+	sti $a.14,dr
+	sti $a.13,dr
+	sti $a.12,dr
+	sti $a.11,dr
+	sti $a.10,dr
+	sti $a.9,dr
+	sti $a.8,dr
+	sti $a.7,dr
+	sti $a.6,dr
+	sti $a.5,dr
+	sti $a.4,dr
+	sti $a.3,dr
+	sti $a.2,dr
+	sti $a.1,dr
+	sti $a.0,dr
+	jmp
+
+ldk 0,[inreg]
+	ld [inreg]
+
+ldk 1,[inreg]
+	ldc [inreg]
+
+ork 0,[inreg]
+	or [inreg]
+
+ork 1,[inreg]
+	orc [inreg]
+
+cmk 0
+	and 13
+
+cmk 1
+	orc 13
+
+incc_nz [inreg]
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+
+inc_nz [inreg]
+	ld [inreg]
+	sto cf
+	stoc dob
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	and 13
+	sto cf
+
+decc_nz [inreg]
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	sto cf
+
+dec_nz [inreg]
+	ld [inreg]
+	sto cf
+	stoc dob
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	stoc cf
+	ld [inreg]
+	sto 13
+	xnor cf
+	sto dob
+	andc 13
+	sto cf
+
+aci_nz [inreg],$a
+	ldk $a.0,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.0
+	sto cf
+	ldk $a.1,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.1
+	sto cf
+	ldk $a.2,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.2
+	sto cf
+	ldk $a.3,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.3
+	sto cf
+	ldk $a.4,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.4
+	sto cf
+	ldk $a.5,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.5
+	sto cf
+	ldk $a.6,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.6
+	sto cf
+	ldk $a.7,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.7
+	sto cf
+
+sci_nz [inreg],$a
+	ldk $a.0!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.0!
+	sto cf
+	ldk $a.1!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.1!
+	sto cf
+	ldk $a.2!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.2!
+	sto cf
+	ldk $a.3!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.3!
+	sto cf
+	ldk $a.4!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.4!
+	sto cf
+	ldk $a.5!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.5!
+	sto cf
+	ldk $a.6!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.6!
+	sto cf
+	ldk $a.7!,[inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	cmk $a.7!
+	sto cf
+
+adi_nz [inreg],$a
+	ldi rr,1
+	stoc cf
+	aci_nz [inreg],$a
+
+sui_nz [inreg],$a
+	ldi rr,1
+	sto cf
+	sci_nz [inreg],$a
+
+suc_nz
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+	ld dia
+	sto 13
+	ldc dib
+	sto 12
+	xnor 13
+	sto 11
+	ld 13
+	and 12
+	sto 12
+	ldc 11
+	xnor cf
+	stoc dob
+	ldc 11
+	and cf
+	xnor 12
+	stoc cf
+
+sub_nz
+	ldi rr,0
+	stoc cf
+	suc_nz
+
+neg_nz [inreg]
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+	ldc [inreg]
+	sto 13
+	xnor cf
+	stoc dob
+	ld cf
+	and 13
+	sto cf
+
+xor_nz
+	ld dia
+	xnor dib
+	stoc dob
+	ld dia
+	xnor dib
+	stoc dob
+	ld dia
+	xnor dib
+	stoc dob
+	ld dia
+	xnor dib
+	stoc dob
+	ld dia
+	xnor dib
+	stoc dob
+	ld dia
+	xnor dib
+	stoc dob
+	ld dia
+	xnor dib
+	stoc dob
+	ld dia
+	xnor dib
+	stoc dob
+
+xri_nz [inreg],$a
+	ldk $a.0,[inreg]
+	sto dob
+	ldk $a.1,[inreg]
+	sto dob
+	ldk $a.2,[inreg]
+	sto dob
+	ldk $a.3,[inreg]
+	sto dob
+	ldk $a.4,[inreg]
+	sto dob
+	ldk $a.5,[inreg]
+	sto dob
+	ldk $a.6,[inreg]
+	sto dob
+	ldk $a.7,[inreg]
+	sto dob
+
+ldr1 mar,[inreg]
+	ld [inreg]
+	ldi rr,1
+	sto mar
+	ld [inreg]
+	sto mar
+	ld [inreg]
+	sto mar
+	ld [inreg]
+	sto mar
+	ld [inreg]
+	sto mar
+	ld [inreg]
+	sto mar
+	ld [inreg]
+	sto mar
+	ld [inreg]
+	sto mar
+
+cpw $a,$b,$c,$d
+	loda $a
+	cpy dia
+	str $c
+	loda $b
+	cpy dia
+	str $d

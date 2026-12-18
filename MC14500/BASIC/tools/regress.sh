@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# regress.sh -- v1.8
+# regress.sh -- v1.9
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the
 #   transmitted bytes (+hex mode) with the expected hex. Prints PASS/FAIL
@@ -10,6 +10,8 @@
 # Clobbers: build products next to each test source.
 #
 # History:
+#   v1.9 -- 23 tests: added macro_size_test (eqli and the _nz inc/dec/adi/sui
+#           macros on the gate-level model; needs a long run, 800M clocks).
 #   v1.8 -- 22 tests: added interp_ask (set ask: ASK reads the next typed line).
 #   v1.0 -- initial version: 11 tests.
 #   v1.1 -- call runsim.sh through bash (zip does not keep executable bits).
@@ -46,6 +48,11 @@ run varstore_test "d2 04 e7 03 11 22 33 44 ee ee fa"
 run page_ptr_test "57 58 59 5a 02 03 30 31 32 33 34 35 36 37 45 fa"
 run pnum_test "00 00 55 00 07 55 30 39 59 ff ff 59 00 00 59 86 9f 59 00 63 56 00 00 54 01 03 57 00 05 55 00 05 55 00 2a 58"
 run expr_test "00 05 55 00 00 03 57 00 00 07 58 00 ff f9 58 00 01 36 57 00 ff fb 56 00 00 04 5b 00 00 06 5d 00 ff ff 57 00 00 00 57 00 ff ff 58 00 ff ff 59 00 00 00 59 00 ff f6 56 00 00 00 5b 00 00 05 56 00 00 01 57 00 00 00 55 01 00 05 5a 00 02 58 5f 00 03 e7 5a 00 ea 60 5f 00 12 34 55 00 12 35 57 00 00 00 54 01 00 00 54 01 00 00 54 01 00 00 56 01 00 09 5b 00 00 00 57 00 00 00 56 00 ff 00 58 00 80 00 5b 00 fe de 57 00 03 84 59 00 00 0a 55 00 ff ff 55 00 00 00 59 00 00 00 59 00 ff ff 59 00 fa"
+# macro_size_test: ~11 KB of output, so a longer idle/clock limit than run() gives
+WALLCAP=300 bash "$HERE/runsim.sh" test_pgms/macro_size_test.asm "$OUT/macro_size_test.out" +hex +idleclks=5000000 +maxclks=800000000 >/dev/null 2>&1
+got=$(tr -s ' \n' ' ' < "$OUT/macro_size_test.out" 2>/dev/null | sed 's/ $//')
+exp=$(tr -s ' \n' ' ' < "$MC14500_ROOT/ASM/test_pgms/macro_size_test.expect" | sed 's/ $//')
+if [ "$got" == "$exp" ]; then echo "PASS macro_size_test"; pass=$((pass+1)); else echo "FAIL macro_size_test"; fail=$((fail+1)); fi
 run ram_preload_test "11 22 33 44 a5 55 00" +ram="$MC14500_ROOT/ASM/test_pgms/ram_preload_test.hex"
 # interpreter: typed lines in, full transcript out, against the Python model
 # interp NAME SET ASM [IDLECLKS] [+ram=file]
