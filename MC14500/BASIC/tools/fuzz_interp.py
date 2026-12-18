@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# fuzz_interp.py -- v1.0
+# fuzz_interp.py -- v1.1
 #
-# Usage: python3 fuzz_interp.py <MC14500 dir> <reference rom.txt> <new rom.txt> [sessions] [seed]
+# Usage: python3 fuzz_interp.py <MC14500 dir> <reference rom.txt> <new rom.txt> [sessions] [seed] [banner]
 #   Differential test of two builds of the interpreter ROM on the gate-level
 #   Verilator model: random typed sessions (statements, expressions with every
 #   operator, parentheses up to 7 deep, strings, program lines appended /
@@ -10,6 +10,9 @@
 #   every kind, over-long lines) are fed to both ROMs (+rxhex=) and the
 #   serial output of the two must be byte-identical. Programs only branch
 #   forward or through a counted loop, so every session terminates.
+#   Optional banner text: the new ROM must start its output with <banner> CR LF
+#   (checked); that line is removed from both outputs before comparing, so a
+#   v1.0 reference (no banner) can be compared with a ROM that prints one.
 #   Used for the size refactor: reference = v1.0 + the original macros, new =
 #   v1.1 + the shortened macros (assemble each in its own directory with its
 #   own macros.txt, then pass the two .txt hex files).
@@ -19,6 +22,7 @@
 # Clobbers: nothing else.
 #
 # History:
+#   v1.1 -- optional banner argument (see above). Old version in archive/.
 #   v1.0 -- initial version.
 import os, random, subprocess, sys
 
@@ -98,6 +102,7 @@ def main():
     root, ref, new = sys.argv[1:4]
     sessions = int(sys.argv[4]) if len(sys.argv) > 4 else 6
     seed = int(sys.argv[5]) if len(sys.argv) > 5 else 1
+    banner = ['%02x' % ord(c) for c in sys.argv[6] + '\r\n'] if len(sys.argv) > 6 else None   # list of hex tokens
     root, ref, new = os.path.abspath(root), os.path.abspath(ref), os.path.abspath(new)
     bad = 0
     for s in range(sessions):
@@ -106,8 +111,12 @@ def main():
         hexin = ''.join('%02x' % ord(c) for l in lines for c in (l + '\r'))
         a, ea = run(root, ref, hexin)
         b, eb = run(root, new, hexin)
+        has = True
+        if banner:
+            has = b.split()[:len(banner)] == banner       # the new ROM must print it
+            a, b = [' '.join(t[len(banner):] if t[:len(banner)] == banner else t) for t in (a.split(), b.split())]
         fin = ('finish: idle' in ea) and ('finish: idle' in eb)
-        same = (a == b) and fin and len(a.split()) > 40
+        same = has and (a == b) and fin and len(a.split()) > 40
         print('session %d (seed %d): %s, %d output bytes, %d lines in%s' % (
             s, seed, 'OK' if same else 'DIFF', len(a.split()), len(lines), '' if fin else ' (did not go idle)'))
         if not same:

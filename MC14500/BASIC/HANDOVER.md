@@ -17,8 +17,11 @@ and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 
 ## Status in one line
 
-**V1.1 (size pass): `mcbasic.asm` v1.1 is 18,490 bytes (was 28,894), same
-behaviour, ~25-30% fewer clocks, regression 23/23.** See `size_report.md`;
+**V1.1 (size pass): `mcbasic.asm` v1.1 is 18,991 bytes (28,894 for v1.0;
+18,490 before the banner), same behaviour apart from the reset banner
+`MC14500 pBASIC V1.1` (+501 bytes, printed through PRINT's `pr_str` loop; the
+test model `interp_test.py` v1.7 expects it), ~25-30% fewer clocks, regression
+23/23.** See `size_report.md`;
 `ASM/instructions.md` v1.5 documents the macro changes (`call` 51 B, `eqli`
 9 B, new `_nz` / `jmpr` / `ldr1` / `cpw`). Byte counts and the 74-byte
 non-leaf cost quoted below are the v1.0 figures.

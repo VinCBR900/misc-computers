@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.6
+# interp_test.py -- v1.7
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -18,12 +18,14 @@
 # MC14500 code. tools/regress.sh feeds `rx` to the simulator (+rxhex=) and
 # compares the +hex output with `expect`.
 #
-# Model summary: prompt "> ", the typed line is echoed (first 40 characters
+# Model summary: the banner BANNER + CR LF after reset, then prompt "> ", the typed line is echoed (first 40 characters
 # only) and ended with CR LF; a line whose first non-space character is a
 # digit is a program line (edit), anything else is a statement run at once.
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.7 -- the transcript starts with the banner "MC14500 pBASIC V1.1" + CR LF
+#           (mcbasic v1.1 prints it after reset); BANNER is the one place to edit.
 #   v1.6 -- ASK <var> (model of mcbasic v0.5): the model keeps the queue of
 #           typed lines, so ASK takes the next typed line; set ask; the
 #           showcase answers its ASK with '12'.
@@ -40,6 +42,7 @@
 import sys
 
 M = 0xFFFF
+BANNER = "MC14500 pBASIC V1.1"   # printed by mcbasic.asm after reset; keep in step
 STORE = 1792          # bytes of program store (pages 1-7)
 
 IMM = [
@@ -460,6 +463,7 @@ class Interp:
 def model(lines, prog=None):
     m = Interp(prog)
     m.inq = list(lines)
+    m.emit(BANNER + '\r\n')
     while m.inq:
         m.line(m.inq.pop(0))
     m.emit('> ')
