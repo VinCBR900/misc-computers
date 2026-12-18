@@ -6,7 +6,8 @@
 ; Ported from  PicoBASIC6502 v2.1
 ; https://github.com/VinCBR900/65c02-Tiny-BASIC
 ; 
-; Usage: serial terminal on the UART (UART_rx = I/O 10). The prompt is "> ".
+; Usage: serial terminal on the UART (UART_rx = I/O 10). After reset it prints
+; the banner "MC14500 pBASIC V1.1" and then the prompt "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
 ; the program (see below); any other line is executed at once. Statements are
@@ -72,6 +73,9 @@
 ;     terminal must send characters slowly enough for the echo to finish.
 ;   - LIST prints the line number then one space, then the stored text.
 ;   - Serial timing constants are uncalibrated placeholders.
+;   - The banner text is a literal in the ldmi list before `main:` (ROM cannot
+;     be read as data): change the version in BOTH the header and the banner.
+;     It is staged in IBUF (84..106) once, before the first prompt.
 ;
 ; Page-0 map (approved): 0-7 T0-T3 scratch words (lo,hi); 8-9 IP; 10-11 PE
 ; (program end); 12-13 LP (saved pointer); 14-30 misc scratch (30 = PDEP,
@@ -120,6 +124,10 @@
 ;   v1.1 -- code-size refactor (behaviour unchanged, verified by the 22 regress
 ;           tests plus macro_size_test and a v1.0-vs-v1.1 fuzz): see "Size"
 ;           above. IF now loops inside dispatch instead of recursing.
+;           Reset also prints the banner "MC14500 pBASIC V1.1": the statement
+;           PR"<text> is staged in IBUF with one ldmi per character and run
+;           through dispatch, so the PRINT string loop (pr_str) prints it
+;           (+501 bytes; `ldmi IOCH,c` + `call putc` per character would cost 1,362).
 
 
 T0LO equ 0
@@ -178,6 +186,40 @@ cv_lp:
 	jnz cv_lp
 	ldmi PELO,0          ; COLD: PE = $0100, empty program (the demo build removes
 	ldmi PEHI,1          ; COLD: both COLD lines)
+
+; banner -- printed once after reset (the demo build prints it too). ROM cannot be
+; read as data, so the statement  PR"<text>  CR  is written into IBUF with one
+; ldmi per character (18 B each; `ldmi IOCH,c` + `call putc` would be 69 B each)
+; and run through dispatch: PRINT's string loop (pr_str) prints it, the missing
+; closing quote ends the string at the CR, and PRINT adds CR LF. IBUF is free
+; until getline fills it. Addresses are IBUF+0.. (84..106): macro arguments
+; cannot be expressions. Keep the text in step with the version in the header.
+	ldmi 84,0x50       ; 'P'
+	ldmi 85,0x52       ; 'R'
+	ldmi 86,0x22       ; '"'
+	ldmi 87,0x4D       ; 'M'
+	ldmi 88,0x43       ; 'C'
+	ldmi 89,0x31       ; '1'
+	ldmi 90,0x34       ; '4'
+	ldmi 91,0x35       ; '5'
+	ldmi 92,0x30       ; '0'
+	ldmi 93,0x30       ; '0'
+	ldmi 94,0x20       ; ' '
+	ldmi 95,0x70       ; 'p'
+	ldmi 96,0x42       ; 'B'
+	ldmi 97,0x41       ; 'A'
+	ldmi 98,0x53       ; 'S'
+	ldmi 99,0x49       ; 'I'
+	ldmi 100,0x43       ; 'C'
+	ldmi 101,0x20       ; ' '
+	ldmi 102,0x56       ; 'V'
+	ldmi 103,0x31       ; '1'
+	ldmi 104,0x2E       ; '.'
+	ldmi 105,0x31       ; '1'
+	ldmi 106,0x0D       ; '\r'
+	ldmi IPLO,84         ; IP = IBUF
+	ldmi IPHI,0
+	call dispatch
 
 ; main -- the read-eval loop; falls through the editor, run loop and error
 ; report (all inlined here, each had a single caller). Never returns.

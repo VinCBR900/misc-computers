@@ -15,6 +15,10 @@ behaviour. Only the assembly and `macros.txt` changed.
 The speed-up is a side effect: fewer instructions per `call` and per
 arithmetic macro.
 
+The banner added afterwards (`MC14500 pBASIC V1.1` printed after reset, see
+"Reset banner" below) brings the image to **18,991 B** (13,777 B free); the
+figures in the table and the stage totals are without it.
+
 ## Where the bytes went
 
 Stage 1, macros only (v1.0 source, new `macros.txt`): 28,894 -> 26,010 B.
@@ -99,3 +103,21 @@ have no dedicated test program in `test_pgms/`.
 Call sites are still the largest item (51 B each); a smaller per-call sequence
 would need a different calling convention, which is a larger change than this
 pass.
+
+## Reset banner
+
+`MC14500 pBASIC V1.1` and CR LF are printed once after reset: +501 bytes.
+ROM cannot be read as data on this CPU, so a text costs instructions per
+character. Printing it with `ldmi IOCH,c` + `call putc` takes 69 B a character
+(1,362 B for this banner). Instead the statement `PR"<text>` + CR is written
+into the line buffer with one `ldmi` per character (18 B each, 23 characters)
+and run through `dispatch`, so PRINT's own string loop (`pr_str`) prints it; the
+unterminated string ends at the CR and PRINT adds the CR LF. `call dispatch`
+and the two `ldmi` that point IP at IBUF are the only other cost. The text is a
+literal, so the version must be changed in the `mcbasic.asm` header and in the
+banner, and in `BANNER` in `interp_test.py` (the model every transcript test
+and the 8bitworkshop checks compare with).
+
+Not done: sharing the `pr_str` loop with `LIST` (a terminator cell instead of
+the fixed `"`) measured -74 B and passed all tests, but was left out as a
+marginal gain.
