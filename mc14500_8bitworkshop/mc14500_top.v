@@ -1,5 +1,5 @@
-// Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-/*
+/* Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+ * https://github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop
  * ============================================================================
  * mc14500_top.v -- v0.6
  *
