@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# mulcheck.py -- v1.0
+# arithcheck.py -- v1.0
 #
-# Usage: python3 mulcheck.py [-n RANDOM_PAIRS] [rom.txt]
-#   Checks the interpreter's '*' operator against Python (signed 16-bit
-#   wrap-around) on the C simulator: every pair of 25 edge values (0, 1, 2, 3,
+# Usage: python3 arithcheck.py [-n RANDOM_PAIRS] [-o OPS] [rom.txt]
+#   Checks the interpreter's '*', '+' and '-' operators (-o selects, default
+#   '*+-') against Python (signed 16-bit wrap-around) on the C simulator: every pair of 25 edge values (0, 1, 2, 3,
 #   powers and near-powers of two, +-12345, +-32767, -32768 ...) plus
 #   RANDOM_PAIRS (default 300) random 16-bit pairs and 300 random pairs in
 #   -300..300. Each pair is run as   A=<a> / B=<b> / PRINT A*B   so that
 #   negative literals and -32768 (written -32767-1) go through the normal
-#   parser. The pairs are split into batches that fit the simulator's 4096-byte
+#   parser (A*B, A+B or A-B for each selected operator). The pairs are split into batches that fit the simulator's 4096-byte
 #   serial input queue.
 #   rom.txt defaults to ../../ASM/interp/mcbasic.txt (assemble it first); the
 #   simulator is built from sim14500.c next to this script if sim14500 does
 #   not exist yet (env SIM14500 overrides the path).
-# Outputs: "pairs N outputs M mismatch K" plus the first 10 mismatches as
-#   ((a, b), expected, got); exit status 1 if any mismatch or a missing output.
+# Outputs: per operator "op X: pairs N outputs M mismatch K" plus the first 10
+#   mismatches as ((a, b), expected, got); exit status 1 if any mismatch or a missing output.
 # Clobbers: <repo>/sim14500 (built if absent); nothing else.
 #
 # History:
-#   v1.0 -- initial version (written for the LSB-first early-exit multiply).
+#   v1.0 -- initial version (written for the LSB-first early-exit multiply and
+#           the add_nz/adc_nz add16).
 import os
 import random
 import re
@@ -58,20 +59,13 @@ def sim_path():
     return p
 
 
-def main():
-    """Run the batches and compare. Inputs: argv. Outputs: report, exit status."""
-    args = sys.argv[1:]
-    nrand = 300
-    if args[:1] == ['-n']:
-        nrand = int(args[1])
-        args = args[2:]
-    rom = args[0] if args else os.path.join(HERE, '..', '..', 'ASM', 'interp', 'mcbasic.txt')
-    sim = sim_path()
-    random.seed(5)
-    pairs = [(a, b) for a in EDGE for b in EDGE]
-    pairs += [(random.randint(-32768, 32767), random.randint(-32768, 32767)) for _ in range(nrand)]
-    pairs += [(random.randint(-300, 300), random.randint(-300, 300)) for _ in range(300)]
-    triples = [['A=' + lit(a), 'B=' + lit(b), 'PRINT A*B'] for a, b in pairs]
+def check(sim, rom, op, pairs):
+    """Run A<op>B for every pair on the simulator and compare with Python.
+    Inputs: simulator path, rom path, op in '*+-', list of (a, b).
+    Outputs: prints the report line and mismatches; returns True if all match.
+    Clobbers: none."""
+    ref = {'*': lambda a, b: a * b, '+': lambda a, b: a + b, '-': lambda a, b: a - b}[op]
+    triples = [['A=' + lit(a), 'B=' + lit(b), 'PRINT A%sB' % op] for a, b in pairs]
     got = []
     k = 0
     while k < len(triples):
@@ -88,11 +82,34 @@ def main():
             cmd += ['--input', line]
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=900).stdout
         got += [int(x) for x in re.findall(r'^(-?\d+)\r?$', out, re.M)]
-    bad = [(p, s16(p[0] * p[1]), g) for p, g in zip(pairs, got) if s16(p[0] * p[1]) != g]
-    print('pairs %d outputs %d mismatch %d' % (len(pairs), len(got), len(bad)))
+    bad = [(p, s16(ref(*p)), g) for p, g in zip(pairs, got) if s16(ref(*p)) != g]
+    print('op %s: pairs %d outputs %d mismatch %d' % (op, len(pairs), len(got), len(bad)))
     for b in bad[:10]:
         print(b)
-    sys.exit(1 if bad or len(got) != len(pairs) else 0)
+    return not bad and len(got) == len(pairs)
 
+
+def main():
+    """Build the pair list and check each operator. Inputs: argv.
+    Outputs: report, exit status 0 only if every operator passes."""
+    args = sys.argv[1:]
+    nrand = 300
+    ops = '*+-'
+    while args[:1] in (['-n'], ['-o']):
+        if args[0] == '-n':
+            nrand = int(args[1])
+        else:
+            ops = args[1]
+        args = args[2:]
+    rom = args[0] if args else os.path.join(HERE, '..', '..', 'ASM', 'interp', 'mcbasic.txt')
+    sim = sim_path()
+    random.seed(5)
+    pairs = [(a, b) for a in EDGE for b in EDGE]
+    pairs += [(random.randint(-32768, 32767), random.randint(-32768, 32767)) for _ in range(nrand)]
+    pairs += [(random.randint(-300, 300), random.randint(-300, 300)) for _ in range(300)]
+    ok = True
+    for op in ops:
+        ok = check(sim, rom, op, pairs) and ok
+    sys.exit(0 if ok else 1)
 
 main()

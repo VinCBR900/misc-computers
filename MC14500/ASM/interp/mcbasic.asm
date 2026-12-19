@@ -156,7 +156,9 @@
 ;           2. skipeol and add16 are leaves with fetch/incip and neg16/sub16
 ;           inlined (contributed version; they call nothing, so they use plain
 ;           call/return and end with `jmp ret_common`): +350 bytes, loop
-;           benchmark -6.5%, Mandelbrot point -12.0%.
+;           benchmark -6.5%, Mandelbrot point -12.0%. add16 then uses the
+;           add_nz / adc_nz chain directly instead of neg16 + sub16 (same size
+;           chain, no negation): -136 bytes, loop -3.0%, Mandelbrot -2.4%.
 ;           3. '*' is LSB first with early exit (the loop ends when no
 ;           multiplier bits are left; a negative multiplier is negated and the
 ;           product negated back): the Mandelbrot point -12.5%. New macros
@@ -164,8 +166,8 @@
 ;           4. The banner is printed by entering pr_str directly (`calls
 ;           pr_str,DSPH,DSPL`, IP = IBUF+3): the `PR"` staging is gone, -54
 ;           bytes. The banner now says V1.2.
-;           Total versus v1.1 (18,991 bytes): 19,400 bytes (+2.2%); loop
-;           benchmark -29.4%, Mandelbrot point -39.0% (see BASIC/speed_report.md).
+;           Total versus v1.1 (18,991 bytes): 19,264 bytes (+1.4%); loop
+;           benchmark -31.4%, Mandelbrot point -40.5% (see BASIC/speed_report.md).
 
 T0LO equ 0
 T0HI equ 1
@@ -1068,25 +1070,19 @@ sub16:
 	str
 	jmp ret_common
 
-; add16 -- leaf. T0 = T1 + T0, computed as T1 - (-T0) (neg16 and sub16
-; inlined, so there is no call inside it).
+; add16 -- leaf. T0 = T1 + T0 with the add_nz / adc_nz chain (the same size as
+; the sub_nz / suc_nz chain; the earlier neg16 + sub16 form cost 134 more
+; instructions per call and 136 more bytes).
 ; Inputs: RAM[T1LO/HI], RAM[T0LO/HI]   Outputs: RAM[T0LO/HI] = sum (mod 65536)
 ; Clobbers: dr, dia, dib, dob, mar, cf, rr, RAM[254/255] (via call/return)
 add16:
-	loda T0LO            ; neg16
-	sec
-	neg_nz dia
-	str
-	loda T0HI
-	neg_nz dia
-	str
-	loda T1LO            ; sub16 on the negated T0
+	loda T1LO
 	lodb T0LO
-	sub_nz
+	add_nz
 	str
 	loda T1HI
 	lodb T0HI
-	suc_nz
+	adc_nz
 	str
 	jmp ret_common
 

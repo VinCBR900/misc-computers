@@ -13,7 +13,8 @@ runs (64M and 92M clocks) and produces identical output.
 | 1. private return slots | 4,284,829 (-24.3%) | 32,438,769 (-20.8%) | 18,882 B (-109) |
 | 2. `skipeol` / `add16` as leaves | 4,006,640 (-6.5%) | 28,540,508 (-12.0%) | 19,232 B (+350) |
 | 3. LSB-first multiply, banner via `pr_str` | 3,996,336 (-0.3%) | 24,966,924 (-12.5%) | 19,400 B (+168) |
-| **v1.2 total vs v1.1** | **-29.4%** | **-39.0%** | **+409 B (+2.2%)** |
+| 4. native `add_nz`/`adc_nz` in `add16` | 3,877,744 (-3.0%) | 24,365,804 (-2.4%) | 19,264 B (-136) |
+| **v1.2 total vs v1.1** | **-31.4%** | **-40.5%** | **+273 B (+1.4%)** |
 
 `loop_baseline.bas` is 20 x `N=N+1` with `IF N<20 GOTO 20`; `mandel_1point.bas`
 is one non-escaping Mandelbrot point. Every transcript matches the Python
@@ -63,9 +64,19 @@ multiplier is negated first and the product negated at the end (-32768 becomes
 $8000, which is right modulo 65536). The Mandelbrot operands average 4.5 bits.
 The shifts use the new zero-flag-free macros `lsr_nz` / `rrc_nz` (macros.txt,
 instructions.md v1.7), proven equal to `lsr` / `rrc` by `macrocheck.py`.
-`tools/mulcheck.py` compares `*` with Python on 1,225 operand pairs (every pair
+`tools/arithcheck.py` compares `*` (and `+`, `-`) with Python on 1,225 operand pairs (every pair
 of 25 edge values including -32768, plus random pairs) with 0 mismatches, and a
 mutated build (final negate skipped) fails it.
+
+## 4. Native add in `add16`
+
+The macro file already had `add_nz` / `adc_nz`, the same size as `sub_nz` /
+`suc_nz` (130 / 128 instructions). `add16` had been written as -(T0) then
+subtract, in the days of the one-subtract-chain rule, and the contributed
+leaf version inlined both. With the native chain it is just
+`loda/lodb/add_nz/str` for each byte: 134 fewer instructions and 136 fewer
+bytes per call and per copy. `arithcheck.py -o +` passes, and a build with the
+high-byte `adc_nz` swapped for `add_nz` fails it (832 of 1,225 pairs wrong).
 
 ## Banner
 
@@ -80,7 +91,7 @@ loop.) -54 B.
 ## Verification
 
 Regress 24/24 on Verilator and on the C simulator; `marlint.py` 75 uses / 0
-problems; macrocheck `lsr_nz` and `rrc_nz` PASS; `mulcheck.py` 0 mismatches;
+problems; macrocheck `lsr_nz` and `rrc_nz` PASS; `arithcheck.py` 0 mismatches for `*`, `+` and `-`;
 fuzz (differential, gate-level, 40 sessions against the v1.0 reference) all
 byte-identical apart from the banner (one session was first reported as a
 difference because the ROM file was being rebuilt during the run; re-run
@@ -90,16 +101,25 @@ check` clean.
 
 ## What is left
 
-Not re-profiled after steps 2 and 3. Candidates, estimates from the v1.1
-traces and not built:
+Profile of v1.2 after step 4 (share of executed instructions; first 1.1M
+instructions of the loop benchmark and first 5M of the Mandelbrot point):
 
-- `add16` still costs about 560 instructions a call (`neg_nz` x2 at 56 and
-  `sub_nz` / `suc_nz` at 130 / 128 dominate): a native two-register add macro
-  (`add_nz` / `adc_nz`, about the size of `sub_nz`) would remove the negation.
-  In the multiply, keeping -X and subtracting inline would avoid the `call`.
-- Inline the small leaves `shl16` / `isdigit` / `neg16` / `isletter` / the
-  divide loop's `sub16` (about -11% on the loop, roughly +0.3 KB).
-- Fuse `incip` + `fetch` pairs rather than inlining `fetch` (-12% together,
-  but `incip` is 64 B larger per site, +1.8 KB in all).
+| routine | loop | Mandelbrot |
+|---|---|---|
+| `leave_ret` + `push_ret` (software stack, only expr1/atom/atom0/getrhs) | 17.6% | 18.8% |
+| `fetch` + `incip` | 18.4% | 14.1% |
+| `expr` (operator tests) | 3.6% | 14.6% |
+| `sub16` | 1.7% | 8.5% |
+| `skipeol` | 2.2% | 7.8% |
+| `add16` | 6.3% | 5.9% |
+| `getline` | 12.0% | - |
+
+Candidates, estimates and not built:
+
+- The four recursive routines still pay about 560 instructions a call for
+  the software stack. Only a `(` re-enters them, so they could use return
+  slots and save the slots (and T2) on the stack at the `(` only.
+- Fuse `incip` + `fetch` pairs rather than inlining `fetch` (+1.8 KB).
+- Test the operator characters in order of frequency in `expr`.
 - GOTO line cache (`optimisation/goto_hint.patch` needs refreshing for v1.2,
   +570 B).
