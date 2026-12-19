@@ -560,6 +560,33 @@ lsr [inreg]
 	sto cf
 	rrc [inreg]
 
+rrc_nz [inreg]
+	ld cf
+	stoc 13
+	ldc [inreg]
+	stoc cf
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ldc 13
+	sto dob
+
+lsr_nz [inreg]
+	ldi rr,0
+	sto cf
+	rrc_nz [inreg]
+
 ani [inreg],$a
 	ldi rr,0
 	sto zf
@@ -1841,6 +1868,28 @@ callb $a
 	sti [next].8,dob
 	str
 	ldi mar,252
+	sti [next].7,dob
+	sti [next].6,dob
+	sti [next].5,dob
+	sti [next].4,dob
+	sti [next].3,dob
+	sti [next].2,dob
+	sti [next].1,dob
+	sti [next].0,dob
+	str
+	jmpr $a
+
+calls $a,$b,$c
+	ldi mar,$b
+	sti [next].14,dob
+	sti [next].13,dob
+	sti [next].12,dob
+	sti [next].11,dob
+	sti [next].10,dob
+	sti [next].9,dob
+	sti [next].8,dob
+	str
+	ldi mar,$c
 	sti [next].7,dob
 	sti [next].6,dob
 	sti [next].5,dob

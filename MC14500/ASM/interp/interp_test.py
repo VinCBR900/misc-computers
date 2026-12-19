@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.7
+# interp_test.py -- v1.9
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -24,6 +24,10 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.9 -- the stress sentinels start at SENT_LO = 150 (page-0 cells 125-149 are
+#           the interpreter's return slots and parenthesis scratch).
+#   v1.8 -- banner V1.2; the stress sentinels start at SENT_LO = 145 (page-0 cells
+#           125-144 are the interpreter's private return slots).
 #   v1.7 -- the transcript starts with the banner "MC14500 pBASIC V1.1" + CR LF
 #           (mcbasic v1.1 prints it after reset); BANNER is the one place to edit.
 #   v1.6 -- ASK <var> (model of mcbasic v0.5): the model keeps the queue of
@@ -42,7 +46,7 @@
 import sys
 
 M = 0xFFFF
-BANNER = "MC14500 pBASIC V1.1"   # printed by mcbasic.asm after reset; keep in step
+BANNER = "MC14500 pBASIC V1.2"   # printed by mcbasic.asm after reset; keep in step
 STORE = 1792          # bytes of program store (pages 1-7)
 
 IMM = [
@@ -198,6 +202,7 @@ ASK = [
     "WR 65",
 ]
 STACK_LIMIT = 154      # lowest address the stack may reach
+SENT_LO = 150          # sentinel band 150..249 (125-149 are return slots and scratch, 150-153 spare)
 SETS = {"imm": IMM, "prog": PROG, "oom": OOM, "show": SHOW, "arith": ARITH, "ask": ASK, "paren": PAREN,
         "stress": STRESS}
 PRELOADS = {"oom": OOM_PRELOAD, "show": _load_showcase()}
@@ -477,10 +482,10 @@ if __name__ == "__main__":
     lines = SETS[which]
     pre = PRELOADS.get(which)
     if what == "ram" and which == "stress":
-        sys.stdout.write("".join("@%04X A5\n" % a for a in range(125, 250)))
+        sys.stdout.write("".join("@%04X A5\n" % a for a in range(SENT_LO, 250)))
     elif what == "check":
         d = [int(x, 16) for x in open(args[1]).read().split()]
-        low = min([a for a in range(125, 250) if d[a] != 0xA5] or [250])
+        low = min([a for a in range(SENT_LO, 250) if d[a] != 0xA5] or [250])
         ok = len(d) == 2048 and low >= STACK_LIMIT
         print("%s stack reached %d (limit %d), depth %d of %d bytes" %
               ("PASS" if ok else "FAIL", low, STACK_LIMIT, 250 - low, 250 - STACK_LIMIT))

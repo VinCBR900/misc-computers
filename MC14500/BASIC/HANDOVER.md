@@ -17,6 +17,27 @@ and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 
 ## Status in one line
 
+**V1.2 (speed passes): private return slots, leaf inlining, LSB-first multiply,
+parenthesis cycle on slots.**
+`calls name,H,L` enters a routine with its return address in its own two cells
+(no `enter`/`leave`); every routine that calls another one uses it (twelve),
+including the formerly recursive `expr1`/`getrhs`/`atom`/`atom0` group: only a
+`(` can re-enter that cycle, so `at_par` saves the slots (and T2) on the
+software stack with `par_save` / `par_rest` and nests at most 5 deep (error
+`!0` beyond). `skipeol` and `add16` are leaves with their callees inlined,
+`add16` uses the native `add_nz`/`adc_nz` chain, `*` runs LSB first and stops
+when the multiplier is used up (new macros `lsr_nz` / `rrc_nz`), and the banner
+is printed by entering `pr_str` directly. `mcbasic.asm` v1.2 is 20,337 bytes
+(+7.1% vs v1.1), banner `MC14500 pBASIC V1.2`; loop benchmark -41.0% clocks,
+`interp_test.py` v1.9; Mandelbrot point -46.9%; regression 24/24. See
+`speed_report.md` (also what is left) and `instructions.md` v1.7. The slots
+are a cheaper variant of candidate 2 below; candidate 4 was done in v1.1.
+A fast C simulator of `computer.v`
+(`tools/sim14500.c`, run it with `RUNSIM=runsim_c.sh bash tools/regress.sh`) runs
+the same regression in about 20 s and is cycle-accurate to within one clock on
+the 64M / 92M-clock benchmark runs; Verilator stays the reference.
+`tools/arithcheck.py` checks `*`, `+` and `-` against Python on 1,225+ operand pairs each.
+
 **V1.1 (size pass): `mcbasic.asm` v1.1 is 18,991 bytes (28,894 for v1.0;
 18,490 before the banner), same behaviour apart from the reset banner
 `MC14500 pBASIC V1.1` (+501 bytes, printed through PRINT's `pr_str` loop; the
@@ -24,7 +45,9 @@ test model `interp_test.py` v1.7 expects it), ~25-30% fewer clocks, regression
 23/23.** See `size_report.md`;
 `ASM/instructions.md` v1.5 documents the macro changes (`call` 51 B, `eqli`
 9 B, new `_nz` / `jmpr` / `ldr1` / `cpw`). Byte counts and the 74-byte
-non-leaf cost quoted below are the v1.0 figures.
+non-leaf cost quoted below are the v1.0 figures, and the sections below that describe `enter`/`leave`,
+`push_ret` and `leave_ret` are the v1.0/v1.1 design (v1.2 no longer uses them; see
+`speed_report.md`).
 
 **V1.0: feature-complete against pBASIC65c02** (`ASM/interp/mcbasic.asm`
 v1.0, 28,894 bytes of the 32,768 available, 3,874 free). Everything pBASIC
@@ -59,7 +82,7 @@ shows every change). Paths below are from the repository root.
    bash MC14500/BASIC/tools/build.sh MC14500        # asm.exe (repo root, ignored by git) and VerilogImpl/computer/obj_dir/Vtb
    MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/regress.sh /tmp/out
    ```
-   Expected last line: `passed=22 failed=0` (about 2 minutes once built). Use
+   Expected last line: `passed=24 failed=0` (about 1.5 minutes once built; `RUNSIM=runsim_c.sh` uses the C simulator and takes about 20 s). Use
    `bash` as shown. Single test: `MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/runsim.sh test_pgms/pnum_test.asm /tmp/o.out +hex +idleclks=400000 +maxclks=30000000`.
 4. If any file you expect is missing, ask Vincent before rebuilding anything
    from memory (his standing rule).
@@ -127,7 +150,9 @@ New this session:
 - **Math library (resolved):** the evaluator follows the one-subtract-
   primitive decision. `sub16` (T0 = T1 - T0) is the only chain; `neg16`
   (T0 = -T0, needed for unary minus anyway) and `add16` (= `neg16` then
-  `sub16`, so A+B = A-(0-B)) sit on top. `mul10add` in `pnum` now uses
+  `sub16`, so A+B = A-(0-B)) sit on top. (v1.2 relaxed this for speed: `add16`
+  is now a leaf with its own `add_nz`/`adc_nz` chain, the same size as the
+  inlined `sub_nz` chain it replaced.) `mul10add` in `pnum` now uses
   `add16` instead of its own inline add/adc (940 -> 480 bytes).
 - **Evaluator (step 7a, `expr_test.asm`):** `expr := atom {(+|-|=) atom}`,
   `atom := [-] atom0`, `atom0 := number | A-Z`. Result in T0; `=` gives $FFFF
@@ -627,9 +652,9 @@ set, and check by mutation that the new cases fail for a broken copy.
 - `mc14500_8bitworkshop/` (repository root) — the 8bitworkshop project, see
   the port section.
 - `MC14500/BASIC/` — this file, `pBASIC65c02.asm` (reference interpreter,
-  NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `regress.sh` v1.8 with v1.7
-  in `tools/archive/`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
+  NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c`, `arithcheck.py`,
+  `regress.sh` v1.11 with the older versions in `tools/archive/`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
   (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md`).
-- Generated and ignored: `asm.exe`, `obj_dir/`, `ASM/**/*.txt` (assembler
+- Generated and ignored: `asm.exe`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
   output, except `macros.txt`), `ASM/interp/gen/`, `*.bin`, `*.lst`.

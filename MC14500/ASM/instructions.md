@@ -3,9 +3,23 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.5
+# Macro / ISA documentation -- v1.7
 
 ## Changelog
+- v1.7 (this revision): new zero-flag-free `lsr_nz [reg]` and `rrc_nz [reg]`
+  (22 and 20 bytes against 40 and 38 for `lsr`/`rrc`); same result in dob and
+  the same carry out, zf is left undefined. Proven equivalent to `lsr`/`rrc`
+  for all 256 values and both carry-ins by `BASIC/tools/macrocheck.py`
+  (cases `lsr_nz`, `rrc_nz`). Used by the LSB-first multiply in
+  `interp/mcbasic.asm` v1.2. Previous text archived as
+  `archive/instructions_pre_shr_nz.md`, the macro file as
+  `archive/macros_pre_shr_nz.txt`.
+- v1.6: new `calls [addr],{msb},{lsb}` (call with a private
+  return slot, see after the software call stack). Nothing else changed.
+  Validated by `test_pgms/slot_call_test.asm`; the interpreter (v1.2) uses it for
+  every routine that calls another one (twelve), and no longer uses
+  `enter`/`leave`/`callb`/`returnb`, which stay defined. Previous text archived as `archive/instructions_pre_slots.md`;
+  the macro file before the addition as `archive/macros_pre_slots.txt`.
 - v1.5 (this revision): code-size pass over `macros.txt` (interpreter ROM
   28,894 -> 18,490 bytes together with `interp/mcbasic.asm` v1.1). No macro
   changed meaning, but some contracts were tightened:
@@ -209,6 +223,19 @@ Cost (assembled bytes, measured): `callb` 51, `enter` 51, `leave` 17, `returnb` 
 
 Example: `a_routine:` / `enter` / `call something` / `leave`
 
+## Private return slots: calls [addr],{msb},{lsb}
+
+`call` puts the return address in RAM 255/254, so a routine that calls another loses it (the software call stack above fixes that for routines that can recurse, at about 440 instructions per call: `enter` + `push_ret` + `leave_ret`). A routine that can never be active twice at once needs no stack: give it two RAM cells of its own and enter it with `calls`:
+
+- `calls [addr],{msb},{lsb}` -- like `call`, but the return address is written into RAM[msb] (bits 14..8) and RAM[lsb] (bits 7..0) instead of 255/254. 51 bytes, the same as `call`.
+- The routine ends with the existing `return {msb},{lsb}` (52 bytes, same as `return`), which reads the address back from its own cells. Calls and returns made inside it with plain `call`/`return` do not disturb the slot.
+
+No `enter`/`leave` and no helper routines: the whole cost over a leaf routine is zero. Example (`test_pgms/slot_call_test.asm`): `calls outer,OUTH,OUTL` ... `outer:` ... `return OUTH,OUTL`.
+
+Rules: (1) the routine must not be reachable from itself, directly or through the routines it calls -- a second entry would overwrite its slot; (2) every call site must use `calls` with the same cells; (3) it must not tail-jump into a routine that ends with a plain `return` (that returns through 255/254, which does not hold this routine's caller); (4) the cells are on the currently selected page, so page 0 must be selected, as for `call`.
+
+Overwrites registers: mar, dob (as `call`).
+
 ## jmp {addr}
 
 Transfers program control unconditionally to the address stored in dr. If an address is specified with the instruction, dr is overwritten beforehand.
@@ -364,6 +391,20 @@ Overwrites registers: dob
 Affected flags: zf, cf
 
 Example: `rrc dia`
+
+## lsr_nz [reg] / rrc_nz [reg]
+
+Like `lsr` and `rrc` (same dob result, same carry out from the least significant bit; `rrc_nz` takes the old carry into the most significant bit, `lsr_nz` shifts in a 0) but the Zero Flag is not computed and is undefined afterwards. 22 and 20 bytes instead of 40 and 38. Use them when the result is not tested, e.g. the 16-bit shift right in the interpreter's multiply: `loda T3HI` / `lsr_nz dia` / `str` / `loda T3LO` / `rrc_nz dia` / `str` leaves the old bit 0 of T3 in cf. Scratch cell 13 is working storage (as in `rrc`).
+
+Valid registers: dia, dib
+
+Uses up specified register
+
+Overwrites registers: dob
+
+Affected flags: cf (zf undefined)
+
+Example: `rrc_nz dia`
 
 ## and
 

@@ -17,7 +17,8 @@ arithmetic macro.
 
 The banner added afterwards (`MC14500 pBASIC V1.1` printed after reset, see
 "Reset banner" below) brings the image to **18,991 B** (13,777 B free); the
-figures in the table and the stage totals are without it.
+figures in the table and the stage totals are without it. The v1.2 speed pass
+(private return slots, `speed_report.md`) then takes it to 18,882 B.
 
 ## Where the bytes went
 
@@ -113,7 +114,12 @@ character. Printing it with `ldmi IOCH,c` + `call putc` takes 69 B a character
 into the line buffer with one `ldmi` per character (18 B each, 23 characters)
 and run through `dispatch`, so PRINT's own string loop (`pr_str`) prints it; the
 unterminated string ends at the CR and PRINT adds the CR LF. `call dispatch`
-and the two `ldmi` that point IP at IBUF are the only other cost. The text is a
+and the two `ldmi` that point IP at IBUF are the only other cost.
+
+(v1.2: the `PR"` prefix is gone: the two `ldmi` set IP to the first text
+character and `calls pr_str,DSPH,DSPL` enters the string loop directly, -54 B.
+The loop's exit is dispatch's `return DSPH,DSPL`, hence `calls`; the size
+figures above are the v1.1 ones.) The text is a
 literal, so the version must be changed in the `mcbasic.asm` header and in the
 banner, and in `BANNER` in `interp_test.py` (the model every transcript test
 and the 8bitworkshop checks compare with).

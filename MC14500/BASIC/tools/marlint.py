@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# marlint.py -- v1.0
+# marlint.py -- v1.1
 #
 # Usage: python3 marlint.py <file.asm> [macros.txt]
 #   Static check of the register-reuse assumptions in the interpreter source:
@@ -27,13 +27,15 @@
 # Clobbers: nothing.
 #
 # History:
+#   v1.1 -- `calls` (call with a private return slot) is a call like call/callb.
+#           Old version in archive/.
 #   v1.0 -- initial version.
 import re, sys, os
 
 MAR_SET_ARG = {'loda': 0, 'lodb': 0, 'str': 0}       # with an operand
 BARE_MAR_USE = ('loda', 'lodb', 'str')
 TERMINAL = ('return', 'returnb', 'leave', 'end')
-CLOBBER_ALL = ('call', 'callb', 'enter')
+CLOBBER_ALL = ('call', 'callb', 'calls', 'enter')
 COND_JUMPS = ('jz', 'jnz', 'jc', 'jnc')
 
 def parse(path):
@@ -145,7 +147,7 @@ def main():
     asm = sys.argv[1]
     macros = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(asm)), '..', 'macros.txt')
     items, labels, equs = parse(asm)
-    tabled = set(['ldi', 'ldmi', 'loda', 'lodb', 'str', 'tfr', 'cpw', 'ldr', 'ldr1', 'ldrc', 'call', 'callb',
+    tabled = set(['ldi', 'ldmi', 'loda', 'lodb', 'str', 'tfr', 'cpw', 'ldr', 'ldr1', 'ldrc', 'call', 'callb', 'calls',
                   'enter', 'return', 'returnb', 'leave', 'jmp', 'jz', 'jnz', 'jc', 'jnc'])
     problems = []
     for bad in check_macros(macros, tabled):
@@ -170,7 +172,7 @@ def main():
         pass
     # routine entry points (call targets) start unknown
     for (n, mn, args, raw) in items:
-        if mn in ('call', 'callb') and args and args[0] in labels:
+        if mn in ('call', 'callb', 'calls') and args and args[0] in labels:
             push(labels[args[0]], entry)
     checked = set()
     while work:
