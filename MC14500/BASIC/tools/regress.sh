@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# regress.sh -- v1.9
+# regress.sh -- v1.10
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the
 #   transmitted bytes (+hex mode) with the expected hex. Prints PASS/FAIL
@@ -10,6 +10,7 @@
 # Clobbers: build products next to each test source.
 #
 # History:
+#   v1.10 -- 24 tests: added slot_call_test (calls name,H,L / return H,L).
 #   v1.9 -- 23 tests: added macro_size_test (eqli and the _nz inc/dec/adi/sui
 #           macros on the gate-level model; needs a long run, 800M clocks).
 #   v1.8 -- 22 tests: added interp_ask (set ask: ASK reads the next typed line).
@@ -43,6 +44,7 @@ run rx_test "42" +rxhex=42
 run echo_loop_test "42 4b" +rxhex=424b
 run repl_line_test "3e 20 48 49 0d 0a 3e 20" +rxhex=48490d
 run dispatch_test2 "3e 20 50 3d 50 3d 0d 0a 3e 20 50 52 50 52 0d 0a 3e 20 58 3d 58 3d 0d 0a 3e 20" +rxhex=503d0d50520d583d0d
+run slot_call_test "61 62 42 41 61 62 42 4d 62 42 5a"
 run stack_test "61 62 63 43 42 41 2a 2a 2a 2a 2a 23 23 23 23 23 4d fa"
 run varstore_test "d2 04 e7 03 11 22 33 44 ee ee fa"
 run page_ptr_test "57 58 59 5a 02 03 30 31 32 33 34 35 36 37 45 fa"

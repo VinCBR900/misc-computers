@@ -3,9 +3,14 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.5
+# Macro / ISA documentation -- v1.6
 
 ## Changelog
+- v1.6 (this revision): new `calls [addr],{msb},{lsb}` (call with a private
+  return slot, see after the software call stack). Nothing else changed.
+  Validated by `test_pgms/slot_call_test.asm`; the interpreter (v1.2) uses it for
+  ten routines. Previous text archived as `archive/instructions_pre_slots.md`;
+  the macro file before the addition as `archive/macros_pre_slots.txt`.
 - v1.5 (this revision): code-size pass over `macros.txt` (interpreter ROM
   28,894 -> 18,490 bytes together with `interp/mcbasic.asm` v1.1). No macro
   changed meaning, but some contracts were tightened:
@@ -208,6 +213,19 @@ Overwrites registers (macros themselves): mar, dob, dr. The helpers additionally
 Cost (assembled bytes, measured): `callb` 51, `enter` 51, `leave` 17, `returnb` 52, so each non-leaf routine pays 68 bytes; the helpers are one-off, `push_ret` and `leave_ret` about 220 each in the interpreter (they use `sui_nz`/`adi_nz` and `ldr1`; the `stack_test.asm` reference versions are larger). Before v1.5: 56 / 56 / 18 / 53, 74 per routine, 333 and 343 for the helpers.
 
 Example: `a_routine:` / `enter` / `call something` / `leave`
+
+## Private return slots: calls [addr],{msb},{lsb}
+
+`call` puts the return address in RAM 255/254, so a routine that calls another loses it (the software call stack above fixes that for routines that can recurse, at about 440 instructions per call: `enter` + `push_ret` + `leave_ret`). A routine that can never be active twice at once needs no stack: give it two RAM cells of its own and enter it with `calls`:
+
+- `calls [addr],{msb},{lsb}` -- like `call`, but the return address is written into RAM[msb] (bits 14..8) and RAM[lsb] (bits 7..0) instead of 255/254. 51 bytes, the same as `call`.
+- The routine ends with the existing `return {msb},{lsb}` (52 bytes, same as `return`), which reads the address back from its own cells. Calls and returns made inside it with plain `call`/`return` do not disturb the slot.
+
+No `enter`/`leave` and no helper routines: the whole cost over a leaf routine is zero. Example (`test_pgms/slot_call_test.asm`): `calls outer,OUTH,OUTL` ... `outer:` ... `return OUTH,OUTL`.
+
+Rules: (1) the routine must not be reachable from itself, directly or through the routines it calls -- a second entry would overwrite its slot; (2) every call site must use `calls` with the same cells; (3) it must not tail-jump into a routine that ends with a plain `return` (that returns through 255/254, which does not hold this routine's caller); (4) the cells are on the currently selected page, so page 0 must be selected, as for `call`.
+
+Overwrites registers: mar, dob (as `call`).
 
 ## jmp {addr}
 
