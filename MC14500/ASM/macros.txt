@@ -1852,6 +1852,28 @@ callb $a
 	str
 	jmpr $a
 
+calls $a,$b,$c
+	ldi mar,$b
+	sti [next].14,dob
+	sti [next].13,dob
+	sti [next].12,dob
+	sti [next].11,dob
+	sti [next].10,dob
+	sti [next].9,dob
+	sti [next].8,dob
+	str
+	ldi mar,$c
+	sti [next].7,dob
+	sti [next].6,dob
+	sti [next].5,dob
+	sti [next].4,dob
+	sti [next].3,dob
+	sti [next].2,dob
+	sti [next].1,dob
+	sti [next].0,dob
+	str
+	jmpr $a
+
 returnb
 	return 253,252
 

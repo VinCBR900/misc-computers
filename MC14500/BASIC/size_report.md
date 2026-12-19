@@ -17,7 +17,8 @@ arithmetic macro.
 
 The banner added afterwards (`MC14500 pBASIC V1.1` printed after reset, see
 "Reset banner" below) brings the image to **18,991 B** (13,777 B free); the
-figures in the table and the stage totals are without it.
+figures in the table and the stage totals are without it. The v1.2 speed pass
+(private return slots, `speed_report.md`) then takes it to 18,882 B.
 
 ## Where the bytes went
 

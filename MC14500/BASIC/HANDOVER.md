@@ -17,6 +17,14 @@ and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 
 ## Status in one line
 
+**V1.2 (speed pass 1): private return slots.** `calls name,H,L` enters a
+routine that cannot be re-entered with its return address in its own two cells
+(no `enter`/`leave`); ten routines use it, the parenthesis group keeps the
+stack. `mcbasic.asm` v1.2 is 18,882 bytes, banner `MC14500 pBASIC V1.2`;
+loop benchmark -24.3% clocks, one Mandelbrot point -20.8%; regression 24/24.
+See `speed_report.md` (also what is left) and `instructions.md` v1.6. This is
+a cheaper variant of candidate 2 below; candidate 4 was done in v1.1.
+
 **V1.1 (size pass): `mcbasic.asm` v1.1 is 18,991 bytes (28,894 for v1.0;
 18,490 before the banner), same behaviour apart from the reset banner
 `MC14500 pBASIC V1.1` (+501 bytes, printed through PRINT's `pr_str` loop; the
