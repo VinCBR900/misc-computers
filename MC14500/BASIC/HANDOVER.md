@@ -17,13 +17,21 @@ and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 
 ## Status in one line
 
-**V1.2 (speed pass 1): private return slots.** `calls name,H,L` enters a
-routine that cannot be re-entered with its return address in its own two cells
-(no `enter`/`leave`); ten routines use it, the parenthesis group keeps the
-stack. `mcbasic.asm` v1.2 is 18,882 bytes, banner `MC14500 pBASIC V1.2`;
-loop benchmark -24.3% clocks, one Mandelbrot point -20.8%; regression 24/24.
-See `speed_report.md` (also what is left) and `instructions.md` v1.6. This is
-a cheaper variant of candidate 2 below; candidate 4 was done in v1.1.
+**V1.2 (speed pass 1): private return slots, leaf inlining, LSB-first multiply.**
+`calls name,H,L` enters a routine that cannot be re-entered with its return
+address in its own two cells (no `enter`/`leave`); eight routines use it, the
+parenthesis group keeps the stack. `skipeol` and `add16` are leaves with their
+callees inlined, `*` runs LSB first and stops when the multiplier is used up
+(new macros `lsr_nz` / `rrc_nz`), and the banner is printed by entering
+`pr_str` directly. `mcbasic.asm` v1.2 is 19,400 bytes (+2.2% vs v1.1), banner
+`MC14500 pBASIC V1.2`; loop benchmark -29.4% clocks, one Mandelbrot point
+-39.0%; regression 24/24. See `speed_report.md` (also what is left) and
+`instructions.md` v1.7. The slots are a cheaper variant of candidate 2 below;
+candidate 4 was done in v1.1. A fast C simulator of `computer.v`
+(`tools/sim14500.c`, run it with `RUNSIM=runsim_c.sh bash tools/regress.sh`) runs
+the same regression in about 20 s and is cycle-accurate to within one clock on
+the 64M / 92M-clock benchmark runs; Verilator stays the reference.
+`tools/mulcheck.py` checks `*` against Python on 1,225+ operand pairs.
 
 **V1.1 (size pass): `mcbasic.asm` v1.1 is 18,991 bytes (28,894 for v1.0;
 18,490 before the banner), same behaviour apart from the reset banner
@@ -67,7 +75,7 @@ shows every change). Paths below are from the repository root.
    bash MC14500/BASIC/tools/build.sh MC14500        # asm.exe (repo root, ignored by git) and VerilogImpl/computer/obj_dir/Vtb
    MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/regress.sh /tmp/out
    ```
-   Expected last line: `passed=22 failed=0` (about 2 minutes once built). Use
+   Expected last line: `passed=24 failed=0` (about 1.5 minutes once built; `RUNSIM=runsim_c.sh` uses the C simulator and takes about 20 s). Use
    `bash` as shown. Single test: `MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/runsim.sh test_pgms/pnum_test.asm /tmp/o.out +hex +idleclks=400000 +maxclks=30000000`.
 4. If any file you expect is missing, ask Vincent before rebuilding anything
    from memory (his standing rule).
@@ -635,9 +643,9 @@ set, and check by mutation that the new cases fail for a broken copy.
 - `mc14500_8bitworkshop/` (repository root) — the 8bitworkshop project, see
   the port section.
 - `MC14500/BASIC/` — this file, `pBASIC65c02.asm` (reference interpreter,
-  NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `regress.sh` v1.8 with v1.7
-  in `tools/archive/`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
+  NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c`, `mulcheck.py`,
+  `regress.sh` v1.11 with the older versions in `tools/archive/`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
   (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md`).
-- Generated and ignored: `asm.exe`, `obj_dir/`, `ASM/**/*.txt` (assembler
+- Generated and ignored: `asm.exe`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
   output, except `macros.txt`), `ASM/interp/gen/`, `*.bin`, `*.lst`.

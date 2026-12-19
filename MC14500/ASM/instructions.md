@@ -3,13 +3,21 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.6
+# Macro / ISA documentation -- v1.7
 
 ## Changelog
-- v1.6 (this revision): new `calls [addr],{msb},{lsb}` (call with a private
+- v1.7 (this revision): new zero-flag-free `lsr_nz [reg]` and `rrc_nz [reg]`
+  (22 and 20 bytes against 40 and 38 for `lsr`/`rrc`); same result in dob and
+  the same carry out, zf is left undefined. Proven equivalent to `lsr`/`rrc`
+  for all 256 values and both carry-ins by `BASIC/tools/macrocheck.py`
+  (cases `lsr_nz`, `rrc_nz`). Used by the LSB-first multiply in
+  `interp/mcbasic.asm` v1.2. Previous text archived as
+  `archive/instructions_pre_shr_nz.md`, the macro file as
+  `archive/macros_pre_shr_nz.txt`.
+- v1.6: new `calls [addr],{msb},{lsb}` (call with a private
   return slot, see after the software call stack). Nothing else changed.
   Validated by `test_pgms/slot_call_test.asm`; the interpreter (v1.2) uses it for
-  ten routines. Previous text archived as `archive/instructions_pre_slots.md`;
+  eight routines. Previous text archived as `archive/instructions_pre_slots.md`;
   the macro file before the addition as `archive/macros_pre_slots.txt`.
 - v1.5 (this revision): code-size pass over `macros.txt` (interpreter ROM
   28,894 -> 18,490 bytes together with `interp/mcbasic.asm` v1.1). No macro
@@ -382,6 +390,20 @@ Overwrites registers: dob
 Affected flags: zf, cf
 
 Example: `rrc dia`
+
+## lsr_nz [reg] / rrc_nz [reg]
+
+Like `lsr` and `rrc` (same dob result, same carry out from the least significant bit; `rrc_nz` takes the old carry into the most significant bit, `lsr_nz` shifts in a 0) but the Zero Flag is not computed and is undefined afterwards. 22 and 20 bytes instead of 40 and 38. Use them when the result is not tested, e.g. the 16-bit shift right in the interpreter's multiply: `loda T3HI` / `lsr_nz dia` / `str` / `loda T3LO` / `rrc_nz dia` / `str` leaves the old bit 0 of T3 in cf. Scratch cell 13 is working storage (as in `rrc`).
+
+Valid registers: dia, dib
+
+Uses up specified register
+
+Overwrites registers: dob
+
+Affected flags: cf (zf undefined)
+
+Example: `rrc_nz dia`
 
 ## and
 

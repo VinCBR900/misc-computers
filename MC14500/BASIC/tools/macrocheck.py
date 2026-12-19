@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# macrocheck.py -- v1.1
+# macrocheck.py -- v1.2
 #
 # Usage: python3 macrocheck.py <ASM dir> <old macros.txt> <new macros.txt> <case> [...]
 #   Proves a rewritten macro equivalent to its original by exhaustive
@@ -14,7 +14,7 @@
 #                 the new macro is a *_nz variant, in which case zf is ignored)
 #          adi sui (all 256 immediates x 256 values x cf in: dob, cf, zf)
 #          xri_nz (vs xri), neg_nz (vs neg), xor_nz (vs xor), suc_nz (vs suc),
-#                 sub_nz (vs sub): all 256 values (xor/suc/sub: all 65536
+#                 sub_nz (vs sub), lsr_nz (vs lsr), rrc_nz (vs rrc): all 256 values (xor/suc/sub: all 65536
 #                 dia,dib pairs) x cf in; dob and cf compared, zf ignored
 #   Scratch cells 11-13 and RR are working storage and are not compared.
 #   Env: ASMEXE (default <ASM dir>/../../asm.exe).
@@ -22,6 +22,7 @@
 # Clobbers: a temp directory only.
 #
 # History:
+#   v1.2 -- added the zf-free lsr_nz / rrc_nz cases (vs lsr / rrc).
 #   v1.1 -- added the zf-free xri_nz neg_nz xor_nz suc_nz sub_nz cases and the
 #           two-operand (dia,dib) form.
 #   v1.0 -- initial version.
@@ -167,6 +168,7 @@ def main():
                          'adi': ('adi', 'imm', 0), 'sui': ('sui', 'imm', 0), 'adi_nz': ('adi', 'imm', 1), 'sui_nz': ('sui', 'imm', 1),
                          'xri_nz': ('xri', 'imm', 1), 'neg_nz': ('neg', 'one', 1), 'xor_nz': ('xor', 'two', 1),
                          'suc_nz': ('suc', 'two', 1), 'sub_nz': ('sub', 'two', 1),
+                         'lsr_nz': ('lsr', 'one', 1), 'rrc_nz': ('rrc', 'one', 1),
                          'neg': ('neg', 'one', 0), 'xor': ('xor', 'two', 0)}
                 oldname, imm, nz = table[c]
                 f = case_arith(asmdir, (oldm, oldname), newm, tmp, c, imm, nz)

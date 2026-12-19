@@ -1,17 +1,24 @@
-# Speed pass 1 -- interpreter v1.2 (private return slots)
+# Speed pass 1 -- interpreter v1.2
 
 Goal: fewer executed instructions (4 clocks each) without touching the Verilog.
-Measured on the gate-level Verilator model, demo build, `BASIC/optimisation/`
-programs.
+Measured on the demo build with the `BASIC/optimisation/` programs; clocks are
+"reset to last TX byte" (the idle limit is subtracted). The first row set was
+measured on the gate-level Verilator model, the later ones on the C simulator
+`tools/sim14500.c`, which agrees with Verilator to within one clock on these
+runs (64M and 92M clocks) and produces identical output.
 
-| benchmark | v1.1 | v1.2 | change |
+| step | loop_baseline clocks | mandel_1point clocks | ROM |
 |---|---|---|---|
-| `loop_baseline.bas` (20 x `N=N+1`, `IF N<20 GOTO 20`), clocks | 5,656,521 | 4,284,829 | **-24.3%** |
-| `mandel_1point.bas` (one non-escaping Mandelbrot point), clocks | 40,951,181 | 32,438,769 | **-20.8%** |
-| ROM image | 18,991 B | 18,882 B | -109 B |
+| v1.1 (merged, PR #6) | 5,656,521 | 40,951,181 | 18,991 B |
+| 1. private return slots | 4,284,829 (-24.3%) | 32,438,769 (-20.8%) | 18,882 B (-109) |
+| 2. `skipeol` / `add16` as leaves | 4,006,640 (-6.5%) | 28,540,508 (-12.0%) | 19,232 B (+350) |
+| 3. LSB-first multiply, banner via `pr_str` | 3,996,336 (-0.3%) | 24,966,924 (-12.5%) | 19,400 B (+168) |
+| **v1.2 total vs v1.1** | **-29.4%** | **-39.0%** | **+409 B (+2.2%)** |
 
-Both transcripts match the Python model; the activity time is the last TX
-clock minus the idle limit.
+`loop_baseline.bas` is 20 x `N=N+1` with `IF N<20 GOTO 20`; `mandel_1point.bas`
+is one non-escaping Mandelbrot point. Every transcript matches the Python
+model. Step 3 is two changes: the multiply costs +222 B and the banner change
+saves 54 B (its clock effect is about 10,000 clocks, once per reset).
 
 ## Where the time went (v1.1)
 
@@ -21,7 +28,7 @@ instructions were call / enter / leave / return plumbing, 34-38% of them
 + `return` 52); a non-leaf routine cost 559 (+ `enter` 51, `push_ret` 220,
 `leave` 17, `leave_ret` 220).
 
-## What changed
+## 1. Private return slots
 
 `calls name,H,L` (macros.txt, instructions.md v1.6) is `call` that writes the
 return address into the routine's own two page-0 cells instead of RAM[255:254];
@@ -30,28 +37,69 @@ needs no `enter`/`leave` and no helper call, so a non-leaf routine now costs
 the same 103 instructions as a leaf. It is valid for any routine that can never
 be active twice at once. The call graph (`mcbasic.asm` header, "Return
 slots") has exactly one recursive group -- `expr1`, `atom`, `atom0`, `getrhs`
-(parentheses) -- which keeps the software stack. Ten routines were converted:
-`skipsp add16 pnum findline skipeol crlf getline prdig prt16 dispatch`
-(cells 125-144). `test_pgms/slot_call_test.asm` checks the macro (and was shown
-to fail when a slot routine is entered with a plain `call`); the interpreter
-stress test's sentinel band now starts at 145.
+(parentheses) -- which keeps the software stack. Eight routines use slots:
+`skipsp pnum findline crlf getline prdig prt16 dispatch` (cells 125-126,
+129-132, 135-144). `test_pgms/slot_call_test.asm` checks the macro (and was
+shown to fail when a slot routine is entered with a plain `call`); the
+interpreter stress test's sentinel band now starts at 145.
 
-Verification: regress 24/24, `marlint.py` 68 uses / 0 problems, fuzz 25/25
-sessions identical to v1.0 apart from the banner.
+## 2. Leaf versions of `skipeol` and `add16`
 
-## What is left (v1.2 profile, loop benchmark)
+From the attached `mcbasic` (inlined `fetch`+`incip` in `skipeol`, `neg16`+
+`sub16` in `add16`): neither routine calls anything any more, so both are plain
+leaves again (`call` / `jmp ret_common`; their two slot pairs, 127-128 and
+133-134, are free). +350 B for -6.5% on the loop and -12.0% on the Mandelbrot
+point (`add16` is called from `pnum`, the expression evaluator and the
+multiply, `skipeol` from `findline` and the run loop). Judged worth the ROM:
+13 KB of the 32 KB address space is still free.
 
-1,069,630 instructions (was 1,412,757); call/return plumbing is still about
-half (53%), now mostly the 103-instruction leaf calls (`fetch` 950 entries,
-`incip` 689, `sub16`, `neg16`, `shl16`, `isdigit`, `isletter`) and the
-remaining stack frames of the parenthesis group.
+## 3. LSB-first multiply with early exit
 
-Next candidates, by estimated gain per byte (estimates from the v1.1 traces, not
-built): inline the small leaves `shl16` / `isdigit` / `neg16` / `isletter` / the
-divide loop's `sub16` (about -11%, roughly +0.3 KB); a multiply that runs
-least-significant bit first and stops when the multiplier is exhausted (the
-operands of the Mandelbrot point average 4.5 bits against the fixed 16
-iterations, about 72% fewer iterations); inlining `fetch` (-12% together with
-`incip`, but `incip` is 64 B larger per site, +1.8 KB in all, so fuse `incip` +
-`fetch` pairs instead); a GOTO line cache (`optimisation/goto_hint.patch` needs
-refreshing for v1.2, +570 B).
+`ex_mul` shifted all 16 multiplier bits MSB first (about 10,000 instructions
+a multiply: `shl16` and a counter every step). It now shifts the multiplier's
+magnitude right, adds the multiplicand when the bit is set, doubles the
+multiplicand, and stops as soon as the multiplier is used up; a negative
+multiplier is negated first and the product negated at the end (-32768 becomes
+$8000, which is right modulo 65536). The Mandelbrot operands average 4.5 bits.
+The shifts use the new zero-flag-free macros `lsr_nz` / `rrc_nz` (macros.txt,
+instructions.md v1.7), proven equal to `lsr` / `rrc` by `macrocheck.py`.
+`tools/mulcheck.py` compares `*` with Python on 1,225 operand pairs (every pair
+of 25 edge values including -32768, plus random pairs) with 0 mismatches, and a
+mutated build (final negate skipped) fails it.
+
+## Banner
+
+`calls pr_str,DSPH,DSPL` with IP at the first text character replaces the
+`PR"` staging and the call to `dispatch`: the PRINT string loop ends with
+`return DSPH,DSPL` through `pr_nl`, so entering it with `calls` returns
+correctly. (A plain `call pr_str` -- tried as the submitted variant -- prints
+the banner but then returns through a stale or empty slot: on the v1.1 build it
+pops an empty software stack, on the slot build it restarts from reset in a
+loop.) -54 B.
+
+## Verification
+
+Regress 24/24 on Verilator and on the C simulator; `marlint.py` 75 uses / 0
+problems; macrocheck `lsr_nz` and `rrc_nz` PASS; `mulcheck.py` 0 mismatches;
+fuzz (differential, gate-level, 40 sessions against the v1.0 reference) all
+byte-identical apart from the banner (one session was first reported as a
+difference because the ROM file was being rebuilt during the run; re-run
+alone it is identical);
+8bitworkshop `check.py` prog / arith / paren: TX and screen match; `sync.sh
+check` clean.
+
+## What is left
+
+Not re-profiled after steps 2 and 3. Candidates, estimates from the v1.1
+traces and not built:
+
+- `add16` still costs about 560 instructions a call (`neg_nz` x2 at 56 and
+  `sub_nz` / `suc_nz` at 130 / 128 dominate): a native two-register add macro
+  (`add_nz` / `adc_nz`, about the size of `sub_nz`) would remove the negation.
+  In the multiply, keeping -X and subtracting inline would avoid the `call`.
+- Inline the small leaves `shl16` / `isdigit` / `neg16` / `isletter` / the
+  divide loop's `sub16` (about -11% on the loop, roughly +0.3 KB).
+- Fuse `incip` + `fetch` pairs rather than inlining `fetch` (-12% together,
+  but `incip` is 64 B larger per site, +1.8 KB in all).
+- GOTO line cache (`optimisation/goto_hint.patch` needs refreshing for v1.2,
+  +570 B).

@@ -75,13 +75,15 @@
 ;   - Serial timing constants are uncalibrated placeholders.
 ;   - The banner text is a literal in the ldmi list before `main:` (ROM cannot
 ;     be read as data): change the version in BOTH the header and the banner.
-;     It is staged in IBUF (84..106) once, before the first prompt.
+;     It is staged in IBUF (87..106) once, before the first prompt
+;     and printed by entering the PRINT string loop (pr_str) directly.
 ;
 ; Page-0 map (approved): 0-7 T0-T3 scratch words (lo,hi); 8-9 IP; 10-11 PE
 ; (program end); 12-13 LP (saved pointer); 14-30 misc scratch (30 = PDEP,
 ; parenthesis depth); 32-83 VARS A-Z;
-; 84-124 IBUF; 125-144 return slots; 154-249 stack; 250 SPADDR; 252-255 call slots. Software call
-; stack: see instructions.md ("enter"/"leave").
+; 84-124 IBUF; 125-144 return slots (127/128 and 133/134 free); 145-153 free;
+; 154-249 stack; 250 SPADDR; 252-255 call slots. Software call stack: see
+; instructions.md ("enter"/"leave").
 ;
 ; Return slots (v1.2): `call` leaves the return address in RAM[255:254], which the
 ; next call overwrites, so a routine that calls others used to push it on the
@@ -95,7 +97,8 @@
 ; `return` (the address is not in 254/255); (3) every call site uses `calls`
 ; (a plain `call` would return through stale cells); (4) a new routine that
 ; calls another and is not in the recursion cycle gets a slot pair (125-144 are
-; used, 145-153 free). The routines are listed in the history entry v1.2.
+; used except 127/128 and 133/134; 145-153 free). The routines are listed in the
+; history entry v1.2. A routine that calls nothing is a plain leaf (call/return).
 ;
 ; Cold start: PE = $0100 (empty program). The demo build (tools: mk_demo.py)
 ; omits the two lines marked COLD (PE = $0100) so a RAM image loaded by the
@@ -142,15 +145,27 @@
 ;           PR"<text> is staged in IBUF with one ldmi per character and run
 ;           through dispatch, so the PRINT string loop (pr_str) prints it
 ;           (+501 bytes; `ldmi IOCH,c` + `call putc` per character would cost 1,362).
-;   v1.2 -- speed: private return slots. A routine that cannot be re-entered
-;           (skipsp add16 pnum findline skipeol crlf getline prdig prt16
-;           dispatch) is called with `calls name,H,L`, which writes the return
-;           address straight into that routine's own two page-0 cells, and ends
-;           with `return H,L`: no enter/leave, push_ret or leave_ret (about 440
-;           instructions per call). Only the recursive parenthesis cycle (expr1
-;           atom atom0 getrhs) still uses the software stack. See "Return
-;           slots". The banner now says V1.2.
-
+;   v1.2 -- speed (clock counts from the demo build, reset to idle, C simulator):
+;           1. private return slots. A routine that cannot be re-entered
+;           (skipsp pnum findline crlf getline prdig prt16 dispatch) is called
+;           with `calls name,H,L`, which writes the return address straight
+;           into that routine's own two page-0 cells, and ends with `return
+;           H,L`: no enter/leave, push_ret or leave_ret (about 440 instructions
+;           per call). Only the recursive parenthesis cycle (expr1 atom atom0
+;           getrhs) still uses the software stack. See "Return slots".
+;           2. skipeol and add16 are leaves with fetch/incip and neg16/sub16
+;           inlined (contributed version; they call nothing, so they use plain
+;           call/return and end with `jmp ret_common`): +350 bytes, loop
+;           benchmark -6.5%, Mandelbrot point -12.0%.
+;           3. '*' is LSB first with early exit (the loop ends when no
+;           multiplier bits are left; a negative multiplier is negated and the
+;           product negated back): the Mandelbrot point -12.5%. New macros
+;           lsr_nz / rrc_nz (no zero flag).
+;           4. The banner is printed by entering pr_str directly (`calls
+;           pr_str,DSPH,DSPL`, IP = IBUF+3): the `PR"` staging is gone, -54
+;           bytes. The banner now says V1.2.
+;           Total versus v1.1 (18,991 bytes): 19,400 bytes (+2.2%); loop
+;           benchmark -29.4%, Mandelbrot point -39.0% (see BASIC/speed_report.md).
 
 T0LO equ 0
 T0HI equ 1
@@ -190,14 +205,10 @@ SPADDR equ 250
 ; private return slots (page 0): MSB, LSB of the return address of each routine
 SKSPH equ 125
 SKSPL equ 126
-AD16H equ 127
-AD16L equ 128
 PNUMH equ 129
 PNUML equ 130
 FNDLH equ 131
 FNDLL equ 132
-SKEOH equ 133
-SKEOL equ 134
 CRLFH equ 135
 CRLFL equ 136
 GETLH equ 137
@@ -231,15 +242,15 @@ cv_lp:
 	ldmi PEHI,1          ; COLD: both COLD lines)
 
 ; banner -- printed once after reset (the demo build prints it too). ROM cannot be
-; read as data, so the statement  PR"<text>  CR  is written into IBUF with one
-; ldmi per character (18 B each; `ldmi IOCH,c` + `call putc` would be 69 B each)
-; and run through dispatch: PRINT's string loop (pr_str) prints it, the missing
-; closing quote ends the string at the CR, and PRINT adds CR LF. IBUF is free
-; until getline fills it. Addresses are IBUF+0.. (84..106): macro arguments
-; cannot be expressions. Keep the text in step with the version in the header.
-	ldmi 84,0x50       ; 'P'
-	ldmi 85,0x52       ; 'R'
-	ldmi 86,0x22       ; '"'
+; read as data, so the text and its CR are written into IBUF with one ldmi per
+; character (18 B each; `ldmi IOCH,c` + `call putc` would be 69 B each) and
+; printed by PRINT's string loop (pr_str), entered directly with IP at the first
+; character: the missing closing quote ends the string at the CR, and the loop's
+; exit (pr_nl) prints CR LF and leaves through dispatch's `return DSPH,DSPL`,
+; which is why pr_str is entered with `calls ...,DSPH,DSPL` (a plain call would
+; return through stale cells). IBUF is free until getline fills it. Addresses are
+; IBUF+3.. (87..106): macro arguments cannot be expressions. Keep the text in
+; step with the version in the header.
 	ldmi 87,0x4D       ; 'M'
 	ldmi 88,0x43       ; 'C'
 	ldmi 89,0x31       ; '1'
@@ -260,9 +271,9 @@ cv_lp:
 	ldmi 104,0x2E       ; '.'
 	ldmi 105,0x32       ; '2'
 	ldmi 106,0x0D       ; '\r'
-	ldmi IPLO,84         ; IP = IBUF
+	ldmi IPLO,87         ; IP = first text character (IBUF+3)
 	ldmi IPHI,0
-	calls dispatch,DSPH,DSPL
+	calls pr_str,DSPH,DSPL
 
 ; main -- the read-eval loop; falls through the editor, run loop and error
 ; report (all inlined here, each had a single caller). Never returns.
@@ -293,7 +304,7 @@ rl_top:                  ; run loop (GOTO/RUN/END/NEW at the prompt: IP is set)
 	loda JUMP
 	eqli dia,0
 	jnz rl_top           ; IP already at the target header
-	calls skipeol,SKEOH,SKEOL
+	call skipeol
 	jmp rl_top
 
 ; editor: a typed line that starts with a number: IP at the first digit (in
@@ -318,7 +329,7 @@ m_edit:
 	cpw IPLO,IPHI,LPLO,LPHI   ; equal: legal only for the LAST line
 	call incip
 	call incip
-	calls skipeol,SKEOH,SKEOL
+	call skipeol
 	call ipispe
 	jnc ed_e5            ; not the last line
 	cpw LPLO,LPHI,IPLO,IPHI   ; IP = start of the last line
@@ -888,17 +899,31 @@ pt_full:
 	ldmi ERR,0x33
 	jmp ret_common
 
-; skipeol -- non-leaf. Advances IP just past the next CR.
-; Clobbers: everything fetch/incip clobber
+; skipeol -- leaf. Advances IP just past the next CR (fetch and incip are
+; inlined, so the loop makes no calls).
+; Inputs:  RAM[IPLO], RAM[IPHI]
+; Outputs: IP just past the CR; RAM[CHAR] = 0x0D
+; Clobbers: dr, dia, dib, dob, mar, cf, rr, RAM[CHAR, 254/255] (via call/return)
 skipeol:
 se_lp:
-	call fetch
-	call incip
+	loda IPHI            ; fetch
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
+	cpy dia
+	page 0
+	str CHAR
+	loda IPLO            ; incip
+	inc_nz dia
+	str
+	loda IPHI
+	incc_nz dia
+	str
 	loda CHAR
 	eqli dia,0x0D
 	jnz se_lp
-skipeol_ret:
-	return SKEOH,SKEOL
+	jmp ret_common
 
 ; findline -- non-leaf. Scans the stored program from $0100 for the first
 ; line whose number is >= T0 (unsigned compare).
@@ -941,7 +966,7 @@ fl_f:
 	cpw LPLO,LPHI,IPLO,IPHI   ; IP = header of the candidate line
 	jmp findline_ret
 fl_skip:
-	calls skipeol,SKEOH,SKEOL
+	call skipeol
 	jmp fl_lp
 findline_ret:
 	return FNDLH,FNDLL
@@ -1043,14 +1068,27 @@ sub16:
 	str
 	jmp ret_common
 
-; add16 -- non-leaf. T0 = T1 + T0, computed as T1 - (-T0).
+; add16 -- leaf. T0 = T1 + T0, computed as T1 - (-T0) (neg16 and sub16
+; inlined, so there is no call inside it).
 ; Inputs: RAM[T1LO/HI], RAM[T0LO/HI]   Outputs: RAM[T0LO/HI] = sum (mod 65536)
-; Clobbers: everything neg16 and sub16 clobber
+; Clobbers: dr, dia, dib, dob, mar, cf, rr, RAM[254/255] (via call/return)
 add16:
-	call neg16
-	call sub16
-add16_ret:
-	return AD16H,AD16L
+	loda T0LO            ; neg16
+	sec
+	neg_nz dia
+	str
+	loda T0HI
+	neg_nz dia
+	str
+	loda T1LO            ; sub16 on the negated T0
+	lodb T0LO
+	sub_nz
+	str
+	loda T1HI
+	lodb T0HI
+	suc_nz
+	str
+	jmp ret_common
 
 ; pnum -- non-leaf. Parses unsigned decimal digits at IP into T0 (T0 = 10*T0
 ; + digit per digit: 2T0 -> T1, 8T0 -> T0, T0 += T1, T1 = digit, T0 += T1).
@@ -1069,12 +1107,12 @@ pn_lp:
 	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = 2*T0
 	call shl16
 	call shl16           ; T0 = 8*old T0
-	calls add16,AD16H,AD16L           ; T0 = 10*old T0
+	call add16           ; T0 = 10*old T0
 	loda DIGIT
 	cpy dia
 	str T1LO
 	ldmi T1HI,0          ; T1 = DIGIT
-	calls add16,AD16H,AD16L           ; T0 += DIGIT
+	call add16           ; T0 += DIGIT
 	call incip
 	jmp pn_lp
 pnum_ret:
@@ -1123,7 +1161,7 @@ ex_lp:
 	leave
 ex_add:
 	call getrhs
-	calls add16,AD16H,AD16L
+	call add16
 	jmp ex_lp
 ex_sub:
 	call getrhs
@@ -1163,32 +1201,52 @@ ex_f:
 	jmp ex_lp
 
 ; '*': T0 = T1 * T0 (low 16 bits; identical for signed and unsigned
-; operands). Shift-and-add, multiplier bits MSB first: P = 2P, and P += T1
-; when the bit is set. P lives in T0 (so shl16/add16 apply directly), the
-; multiplier is shifted out of T3.
+; operands). Shift-and-add on the multiplier's magnitude, bits LSB first:
+; P += X when the bit is set, X = 2X every step, and the loop ends as soon as
+; no multiplier bits are left, so a small multiplier costs few steps (the old
+; MSB-first loop always ran 16). A negative multiplier is negated first and
+; the product negated at the end (MDSGN holds the multiplier's sign; -32768
+; becomes $8000, which is right modulo 65536). P lives in T0 (so add16
+; applies directly), X = T1, the multiplier is shifted out of T3.
 ex_mul:
 	call getrhs
-	cpw T0LO,T0HI,T3LO,T3HI   ; T3 = multiplier
+	loda T0HI
+	cpy dia
+	str MDSGN            ; bit 7 = multiplier sign
+	loda MDSGN
+	lsl_nz dia
+	jnc mu_p
+	call neg16           ; T0 = |multiplier|
+mu_p:
+	cpw T0LO,T0HI,T3LO,T3HI   ; T3 = |multiplier|
 	ldmi T0LO,0
 	str T0HI             ; P = 0
-	ldmi MDCNT,16
-ml_lp:
-	call shl16           ; P = 2P
+mu_lp:
+	loda T3HI
+	lsr_nz dia
+	str
 	loda T3LO
+	rrc_nz dia
+	str                  ; T3 >>= 1, cf = the multiplier bit just consumed
+	jnc mu_nx
+	call add16           ; P += X
+mu_nx:
+	loda T1LO
 	lsl_nz dia
 	str
-	loda T3HI
+	loda T1HI
 	rlc_nz dia
-	str                  ; cf = next multiplier bit
-	jnc ml_nx
-	calls add16,AD16H,AD16L           ; P += T1
-ml_nx:
-	loda MDCNT
-	dec_nz dia
-	str
-	loda
+	str                  ; X = 2X
+	loda T3LO
 	eqli dia,0
-	jnz ml_lp
+	jnz mu_lp            ; multiplier bits left (low byte)
+	loda T3HI
+	eqli dia,0
+	jnz mu_lp            ; multiplier bits left (high byte)
+	loda MDSGN
+	lsl_nz dia
+	jnc ex_lp
+	call neg16           ; negative multiplier: negate the product
 	jmp ex_lp
 
 ; '/': T0 = T1 / T0, signed, truncated toward zero. Restoring division on

@@ -560,6 +560,33 @@ lsr [inreg]
 	sto cf
 	rrc [inreg]
 
+rrc_nz [inreg]
+	ld cf
+	stoc 13
+	ldc [inreg]
+	stoc cf
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ld [inreg]
+	sto dob
+	ldc 13
+	sto dob
+
+lsr_nz [inreg]
+	ldi rr,0
+	sto cf
+	rrc_nz [inreg]
+
 ani [inreg],$a
 	ldi rr,0
 	sto zf
