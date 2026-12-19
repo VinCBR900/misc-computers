@@ -1,4 +1,4 @@
-# Speed pass 1 -- interpreter v1.2
+# Speed passes -- interpreter v1.2
 
 Goal: fewer executed instructions (4 clocks each) without touching the Verilog.
 Measured on the demo build with the `BASIC/optimisation/` programs; clocks are
@@ -14,7 +14,8 @@ runs (64M and 92M clocks) and produces identical output.
 | 2. `skipeol` / `add16` as leaves | 4,006,640 (-6.5%) | 28,540,508 (-12.0%) | 19,232 B (+350) |
 | 3. LSB-first multiply, banner via `pr_str` | 3,996,336 (-0.3%) | 24,966,924 (-12.5%) | 19,400 B (+168) |
 | 4. native `add_nz`/`adc_nz` in `add16` | 3,877,744 (-3.0%) | 24,365,804 (-2.4%) | 19,264 B (-136) |
-| **v1.2 total vs v1.1** | **-31.4%** | **-40.5%** | **+273 B (+1.4%)** |
+| 5. parenthesis cycle on slots (`par_save` / `par_rest`) | 3,337,344 (-13.9%) | 21,731,204 (-10.8%) | 20,337 B (+1,073) |
+| **v1.2 total vs v1.1** | **-41.0%** | **-46.9%** | **+1,346 B (+7.1%)** |
 
 `loop_baseline.bas` is 20 x `N=N+1` with `IF N<20 GOTO 20`; `mandel_1point.bas`
 is one non-escaping Mandelbrot point. Every transcript matches the Python
@@ -38,7 +39,7 @@ needs no `enter`/`leave` and no helper call, so a non-leaf routine now costs
 the same 103 instructions as a leaf. It is valid for any routine that can never
 be active twice at once. The call graph (`mcbasic.asm` header, "Return
 slots") has exactly one recursive group -- `expr1`, `atom`, `atom0`, `getrhs`
-(parentheses) -- which keeps the software stack. Eight routines use slots:
+(parentheses), which step 5 below moves onto slots as well. Step 1 used slots for eight routines:
 `skipsp pnum findline crlf getline prdig prt16 dispatch` (cells 125-126,
 129-132, 135-144). `test_pgms/slot_call_test.asm` checks the macro (and was
 shown to fail when a slot routine is entered with a plain `call`); the
@@ -78,6 +79,28 @@ leaf version inlined both. With the native chain it is just
 bytes per call and per copy. `arithcheck.py -o +` passes, and a build with the
 high-byte `adc_nz` swapped for `add_nz` fails it (832 of 1,225 pairs wrong).
 
+## 5. Parenthesis cycle on slots
+
+After step 4 the software stack (`push_ret` + `leave_ret`) was still 17.6% /
+18.8% of all executed instructions, paid by the four routines `expr1`,
+`getrhs`, `atom`, `atom0` on every call. Only a `(` re-enters that cycle, so
+each of the four now has its own slot pair (cells 127-128, 133-134, 145-146,
+147-148) and `calls`/`return H,L`; `at_par` calls the new leaf `par_save`
+(SP -= 10, pushes T2 and the E1, GR, AT, A0 pairs) before the inner `expr1` and
+`par_rest` after it. `push_ret`, `leave_ret` and every `enter`/`leave` pair are
+gone from the program (the macros stay defined). The six statement-level
+callers use `calls expr,E1H,E1L`. Nesting depth is unchanged (5 levels, error
+`!0` beyond; 10 bytes of stack a level). Cost: `par_save` and `par_rest` are
+about 900 B each (they must use the flag-free `adi_nz`/`sui_nz`, `ldr`/`ldr1`
+and byte-wide macros), net +1,073 B after the removed helpers and pairs;
+benefit: -13.9% on the loop, -10.8% on the Mandelbrot point. The two
+routines could be shrunk with a loop over the slot pairs (not built, not
+measured). Checks: differential expression fuzz (10 seeds of 600-3,000 random
+expressions each, with nested parentheses beyond 5 deep, unbalanced
+parentheses and bad atoms) against the
+v1.0 reference ROM: 0 differences; the same test with a build that restores
+A0L instead of A0H fails.
+
 ## Banner
 
 `calls pr_str,DSPH,DSPL` with IP at the first text character replaces the
@@ -90,7 +113,7 @@ loop.) -54 B.
 
 ## Verification
 
-Regress 24/24 on Verilator and on the C simulator; `marlint.py` 75 uses / 0
+Regress 24/24 on Verilator and on the C simulator; `marlint.py` 86 uses / 0
 problems; macrocheck `lsr_nz` and `rrc_nz` PASS; `arithcheck.py` 0 mismatches for `*`, `+` and `-`;
 fuzz (differential, gate-level, 40 sessions against the v1.0 reference) all
 byte-identical apart from the banner (one session was first reported as a
@@ -102,11 +125,12 @@ check` clean.
 ## What is left
 
 Profile of v1.2 after step 4 (share of executed instructions; first 1.1M
-instructions of the loop benchmark and first 5M of the Mandelbrot point):
+instructions of the loop benchmark and first 5M of the Mandelbrot point; step 5
+removes the first row):
 
 | routine | loop | Mandelbrot |
 |---|---|---|
-| `leave_ret` + `push_ret` (software stack, only expr1/atom/atom0/getrhs) | 17.6% | 18.8% |
+| `leave_ret` + `push_ret` (software stack, expr1/atom/atom0/getrhs) | 17.6% | 18.8% |
 | `fetch` + `incip` | 18.4% | 14.1% |
 | `expr` (operator tests) | 3.6% | 14.6% |
 | `sub16` | 1.7% | 8.5% |
@@ -116,9 +140,8 @@ instructions of the loop benchmark and first 5M of the Mandelbrot point):
 
 Candidates, estimates and not built:
 
-- The four recursive routines still pay about 560 instructions a call for
-  the software stack. Only a `(` re-enters them, so they could use return
-  slots and save the slots (and T2) on the stack at the `(` only.
+- Merge `atom` into `atom0` (needs a negate flag saved at the `(`): one slot
+  pair and about 100 instructions per atom less.
 - Fuse `incip` + `fetch` pairs rather than inlining `fetch` (+1.8 KB).
 - Test the operator characters in order of frequency in `expr`.
 - GOTO line cache (`optimisation/goto_hint.patch` needs refreshing for v1.2,

@@ -17,7 +17,8 @@
 - v1.6: new `calls [addr],{msb},{lsb}` (call with a private
   return slot, see after the software call stack). Nothing else changed.
   Validated by `test_pgms/slot_call_test.asm`; the interpreter (v1.2) uses it for
-  eight routines. Previous text archived as `archive/instructions_pre_slots.md`;
+  every routine that calls another one (twelve), and no longer uses
+  `enter`/`leave`/`callb`/`returnb`, which stay defined. Previous text archived as `archive/instructions_pre_slots.md`;
   the macro file before the addition as `archive/macros_pre_slots.txt`.
 - v1.5 (this revision): code-size pass over `macros.txt` (interpreter ROM
   28,894 -> 18,490 bytes together with `interp/mcbasic.asm` v1.1). No macro

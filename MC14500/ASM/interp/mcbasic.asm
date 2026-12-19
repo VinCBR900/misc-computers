@@ -81,24 +81,25 @@
 ; Page-0 map (approved): 0-7 T0-T3 scratch words (lo,hi); 8-9 IP; 10-11 PE
 ; (program end); 12-13 LP (saved pointer); 14-30 misc scratch (30 = PDEP,
 ; parenthesis depth); 32-83 VARS A-Z;
-; 84-124 IBUF; 125-144 return slots (127/128 and 133/134 free); 145-153 free;
-; 154-249 stack; 250 SPADDR; 252-255 call slots. Software call stack: see
-; instructions.md ("enter"/"leave").
+; 84-124 IBUF; 125-148 return slots; 149 PTMP; 150-153 free; 154-249 stack (parenthesis
+; frames only: 10 bytes a level, 5 levels); 250 SPADDR; 252-255 call slots.
 ;
 ; Return slots (v1.2): `call` leaves the return address in RAM[255:254], which the
 ; next call overwrites, so a routine that calls others used to push it on the
 ; software stack (`enter`/`leave`, about 440 instructions a time). A routine
-; that can never be active twice at once may instead be entered with
-; `calls name,H,L` (macros.txt): the return address goes into its own cells H
-; (MSB) and L (LSB), the routine's single exit is `return H,L`, and plain
-; call/return inside it are unaffected. Rules: (1) the routine must not be
-; reachable from itself -- only expr1/atom/atom0/getrhs are, and they keep
-; enter/leave; (2) it must not tail-jump into a routine that ends with a plain
-; `return` (the address is not in 254/255); (3) every call site uses `calls`
-; (a plain `call` would return through stale cells); (4) a new routine that
-; calls another and is not in the recursion cycle gets a slot pair (125-144 are
-; used except 127/128 and 133/134; 145-153 free). The routines are listed in the
-; history entry v1.2. A routine that calls nothing is a plain leaf (call/return).
+; is instead entered with `calls name,H,L` (macros.txt): the return address goes
+; into its own cells H (MSB) and L (LSB), the routine's single exit is `return
+; H,L`, and plain call/return inside it are unaffected. Rules: (1) the routine
+; must not be active twice at once. The only cycle is expr1 / getrhs / atom /
+; atom0, re-entered by atom0 at a '(' : there par_save pushes T2 and the four
+; slot pairs E1 GR AT A0 on the software stack and par_rest pops them after
+; the nested expr1 (10 bytes a level, 5 levels); (2) it must not tail-jump
+; into a routine that ends with a plain `return` (the address is not in
+; 254/255); (3) every call site uses `calls` (a plain `call` would return
+; through stale cells); (4) a new routine that calls another gets a slot pair
+; (150-153 are free). The routines are listed in the history entry v1.2. A
+; routine that calls nothing is a plain leaf (call/return). There is no
+; `enter`/`leave` use left (push_ret and leave_ret are gone).
 ;
 ; Cold start: PE = $0100 (empty program). The demo build (tools: mk_demo.py)
 ; omits the two lines marked COLD (PE = $0100) so a RAM image loaded by the
@@ -151,8 +152,7 @@
 ;           with `calls name,H,L`, which writes the return address straight
 ;           into that routine's own two page-0 cells, and ends with `return
 ;           H,L`: no enter/leave, push_ret or leave_ret (about 440 instructions
-;           per call). Only the recursive parenthesis cycle (expr1 atom atom0
-;           getrhs) still uses the software stack. See "Return slots".
+;           per call). See "Return slots".
 ;           2. skipeol and add16 are leaves with fetch/incip and neg16/sub16
 ;           inlined (contributed version; they call nothing, so they use plain
 ;           call/return and end with `jmp ret_common`): +350 bytes, loop
@@ -163,11 +163,16 @@
 ;           multiplier bits are left; a negative multiplier is negated and the
 ;           product negated back): the Mandelbrot point -12.5%. New macros
 ;           lsr_nz / rrc_nz (no zero flag).
-;           4. The banner is printed by entering pr_str directly (`calls
+;           4. the parenthesis cycle (expr1 getrhs atom atom0) uses slots too:
+;           it saves its slots and T2 on the stack only when a '(' re-enters
+;           it (par_save / par_rest, +1,073 bytes net after removing push_ret,
+;           leave_ret and the enter/leave pairs): loop benchmark -13.9%,
+;           Mandelbrot point -10.8%.
+;           5. The banner is printed by entering pr_str directly (`calls
 ;           pr_str,DSPH,DSPL`, IP = IBUF+3): the `PR"` staging is gone, -54
 ;           bytes. The banner now says V1.2.
-;           Total versus v1.1 (18,991 bytes): 19,264 bytes (+1.4%); loop
-;           benchmark -31.4%, Mandelbrot point -40.5% (see BASIC/speed_report.md).
+;           Total versus v1.1 (18,991 bytes): 20,337 bytes (+7.1%); loop
+;           benchmark -41.0%, Mandelbrot point -46.9% (see BASIC/speed_report.md).
 
 T0LO equ 0
 T0HI equ 1
@@ -221,6 +226,16 @@ PR16H equ 141
 PR16L equ 142
 DSPH equ 143
 DSPL equ 144
+; the recursive group's slots (saved and restored around a '(' by par_save/par_rest)
+E1H equ 127
+E1L equ 128
+GRH equ 133
+GRL equ 134
+ATH equ 145
+ATL equ 146
+A0H equ 147
+A0L equ 148
+PTMP equ 149          ; par_save/par_rest scratch pointer
 
 start:
 	setup
@@ -479,12 +494,11 @@ isletter:
 	sto cf
 	jmp ret_common
 
-; atom0 -- non-leaf. Decimal number (pnum), variable A..Z or '(' expr ')'.
+; atom0 -- slot routine (A0). Decimal number (pnum), variable A..Z or '(' expr ')'.
 ; Anything else: ERR = '0', T0 = 0, IP not advanced.
 ; Inputs: IP   Outputs: T0 = value, IP advanced, ERR
 ; Clobbers: everything pnum/isletter/incip/expr1 clobber
 atom0:
-	enter
 	calls skipsp,SKSPH,SKSPL
 	loda CHAR
 	eqli dia,0x28        ; '('
@@ -492,7 +506,7 @@ atom0:
 	call isdigit
 	jc at_nd             ; cf = 1: not a digit
 	calls pnum,PNUMH,PNUML
-	leave
+	jmp atom0_ret
 at_nd:
 	call isletter        ; cf = 0: letter, VAROFF = the variable's address
 	jc at_bad
@@ -507,12 +521,12 @@ at_nd:
 	cpy dia
 	str T0HI
 	call incip           ; consume the variable letter
-	leave
+	jmp atom0_ret
 at_bad:
 	ldmi ERR,0x30
 	ldmi T0LO,0
 	str T0HI
-	leave
+	jmp atom0_ret
 at_par:
 	loda PDEP
 	eqli dia,5
@@ -521,10 +535,104 @@ at_par:
 	inc_nz dia
 	str                  ; PDEP + 1
 	call incip           ; consume '('
-	cpw T2LO,T2HI,254,255 ; RAM[255:254] = the pending left operand
-	callb push_ret       ; ... pushed on the software stack
-	call expr1
-	loda SPADDR          ; pop T2 (SP is even: LSB at [SP], MSB at [SP+1])
+	call par_save        ; push T2 and the four return slots of the cycle
+	calls expr1,E1H,E1L
+	call par_rest        ; ... and pop them again
+	loda PDEP
+	dec_nz dia
+	str
+	calls skipsp,SKSPH,SKSPL
+	loda CHAR
+	eqli dia,0x29        ; ')'
+	jnz at_np
+	call incip           ; consume ')'
+	jmp atom0_ret
+at_np:
+	loda ERR
+	eqli dia,0
+	jnz atom0_ret
+	ldmi ERR,0x30        ; missing ')'
+atom0_ret:
+	return A0H,A0L
+
+; par_save -- leaf. Pushes T2 and the return slots of the recursive cycle
+; (expr1, getrhs, atom, atom0) as five address pairs: SP -= 10, then RAM[SP+2k]
+; = LSB, RAM[SP+2k+1] = MSB for k = 0..4 in the order T2, E1, GR, AT, A0. Called
+; at a '(' only: the nested expression re-enters all four routines and would
+; overwrite their slots.
+; Inputs: RAM[SPADDR] = SP (even)
+; Outputs: RAM[SPADDR] = SP-10; stack holds the five pairs
+; Clobbers: dr, dia, dib, dob, mar, cf, RAM[SPADDR, PTMP, 254/255]
+par_save:
+	loda SPADDR
+	sui_nz dia,10
+	tfr dia,SPADDR       ; RAM[SPADDR] = SP-10; dia = SP-10
+	lodb T2LO
+	ldr mar,dia
+	cpy dib
+	str                  ; RAM[SP] = T2LO
+	lodb T2HI
+	loda SPADDR
+	ldr1 mar,dia
+	cpy dib
+	str                  ; RAM[SP+1] = T2HI
+	loda SPADDR
+	adi_nz dia,2
+	tfr dia,PTMP         ; PTMP = SP+2
+	lodb E1L
+	ldr mar,dia
+	cpy dib
+	str
+	lodb E1H
+	loda PTMP
+	ldr1 mar,dia
+	cpy dib
+	str
+	loda SPADDR
+	adi_nz dia,4
+	tfr dia,PTMP         ; PTMP = SP+4
+	lodb GRL
+	ldr mar,dia
+	cpy dib
+	str
+	lodb GRH
+	loda PTMP
+	ldr1 mar,dia
+	cpy dib
+	str
+	loda SPADDR
+	adi_nz dia,6
+	tfr dia,PTMP         ; PTMP = SP+6
+	lodb ATL
+	ldr mar,dia
+	cpy dib
+	str
+	lodb ATH
+	loda PTMP
+	ldr1 mar,dia
+	cpy dib
+	str
+	loda SPADDR
+	adi_nz dia,8
+	tfr dia,PTMP         ; PTMP = SP+8
+	lodb A0L
+	ldr mar,dia
+	cpy dib
+	str
+	lodb A0H
+	loda PTMP
+	ldr1 mar,dia
+	cpy dib
+	str
+	jmp ret_common
+
+; par_rest -- leaf. Undoes par_save: pops the five pairs back into T2 and the
+; four return slots, SP += 10.
+; Inputs: RAM[SPADDR] = SP (the stack holds the pairs)
+; Outputs: T2 and the slots restored; RAM[SPADDR] = SP+10
+; Clobbers: dr, dia, dib, dob, mar, cf, RAM[SPADDR, PTMP, 254/255]
+par_rest:
+	loda SPADDR
 	ldr mar,dia
 	lodb
 	cpy dib
@@ -536,22 +644,56 @@ at_par:
 	str T2HI
 	loda SPADDR
 	adi_nz dia,2
-	str                  ; SP + 2
-	loda PDEP
-	dec_nz dia
+	tfr dia,PTMP
+	ldr mar,dia
+	lodb
+	cpy dib
+	str E1L
+	loda PTMP
+	ldr1 mar,dia
+	lodb
+	cpy dib
+	str E1H
+	loda SPADDR
+	adi_nz dia,4
+	tfr dia,PTMP
+	ldr mar,dia
+	lodb
+	cpy dib
+	str GRL
+	loda PTMP
+	ldr1 mar,dia
+	lodb
+	cpy dib
+	str GRH
+	loda SPADDR
+	adi_nz dia,6
+	tfr dia,PTMP
+	ldr mar,dia
+	lodb
+	cpy dib
+	str ATL
+	loda PTMP
+	ldr1 mar,dia
+	lodb
+	cpy dib
+	str ATH
+	loda SPADDR
+	adi_nz dia,8
+	tfr dia,PTMP
+	ldr mar,dia
+	lodb
+	cpy dib
+	str A0L
+	loda PTMP
+	ldr1 mar,dia
+	lodb
+	cpy dib
+	str A0H
+	loda SPADDR
+	adi_nz dia,10
 	str
-	calls skipsp,SKSPH,SKSPL
-	loda CHAR
-	eqli dia,0x29        ; ')'
-	jnz at_np
-	call incip           ; consume ')'
-	leave
-at_np:
-	loda ERR
-	eqli dia,0
-	jnz leave_ret
-	ldmi ERR,0x30        ; missing ')'
-	leave
+	jmp ret_common
 
 ; prdig -- non-leaf. Divides one decimal digit out of the value in T1 by the
 ; power of ten in T3 (T1 -= T3 while T1 >= T3), printing the digit unless it
@@ -689,7 +831,7 @@ dsp_let:
 	eqli dia,0x3D        ; '='
 	jnz dsp_e4
 	call incip
-	call expr
+	calls expr,E1H,E1L
 ; store T0 in the variable whose address is RAM[VSAVE], unless ERR != 0
 ; (zf from expr)
 dsp_sv:
@@ -723,13 +865,13 @@ dsp_ask:
 	str VSAVE            ; address survives getline and expr
 	cpw IPLO,IPHI,LPLO,LPHI   ; LP = IP (at the variable letter)
 	calls getline,GETLH,GETLL         ; IBUF = typed line, IP = IBUF
-	call expr
+	calls expr,E1H,E1L
 	cpw LPLO,LPHI,IPLO,IPHI   ; IP restored (also on error; keeps zf)
 	jmp dsp_sv
 
 ; WR <expr>: transmits the low byte of the value.
 dsp_wr:
-	call expr
+	calls expr,E1H,E1L
 	jnz dispatch_ret
 	loda T0LO
 	call putd
@@ -763,7 +905,7 @@ pr_close:
 	call incip           ; consume closing quote
 	jmp pr_aft
 pr_expr:
-	call expr
+	calls expr,E1H,E1L
 	jnz dispatch_ret        ; error: main reports it
 	calls prt16,PR16H,PR16L
 pr_aft:
@@ -783,7 +925,7 @@ pr_nl:
 
 ; IF <expr> <stmt>: runs <stmt> if <expr> is not 0 (loops to dsp_top).
 dsp_if:
-	call expr
+	calls expr,E1H,E1L
 	jnz dispatch_ret
 	loda T0LO
 	eqli dia,0
@@ -796,7 +938,7 @@ dsp_if:
 
 ; GOTO <expr>: IP = header of that line, JUMP = 1. ERR '1' if no such line.
 dsp_goto:
-	call expr
+	calls expr,E1H,E1L
 	jnz dispatch_ret
 	calls findline,FNDLH,FNDLL        ; T0 = the line number
 	loda FLN
@@ -1127,12 +1269,11 @@ expr:
 	ldmi ERR,0
 	str PDEP
 expr1:
-	enter
-	call atom
+	calls atom,ATH,ATL
 ex_lp:
 	loda ERR
 	eqli dia,0
-	jnz leave_ret        ; stop at the first error (zf = 0)
+	jnz expr1_ret        ; stop at the first error (zf = 0)
 	calls skipsp,SKSPH,SKSPL          ; CHAR = next non-space character
 	loda CHAR
 	eqli dia,0x2B        ; '+'
@@ -1154,18 +1295,19 @@ ex_lp:
 	jz ex_lt
 	ldi rr,1
 	sto zf               ; not an operator: expression ends, zf = 1 (ERR = 0)
-	leave
+expr1_ret:
+	return E1H,E1L
 ex_add:
-	call getrhs
+	calls getrhs,GRH,GRL
 	call add16
 	jmp ex_lp
 ex_sub:
-	call getrhs
+	calls getrhs,GRH,GRL
 	call sub16
 	jmp ex_lp
 ; '=': T0 = ($FFFF if T1 == T0 else 0)
 ex_eq:
-	call getrhs
+	calls getrhs,GRH,GRL
 	loda T1LO
 	lodb T0LO
 	xor                  ; zf = 1 iff the low bytes are equal
@@ -1182,7 +1324,7 @@ ex_t:
 ; flipped, which turns the signed order into the unsigned order that sub16's
 ; carry reports (cf = 0: borrow, i.e. T1 < T0).
 ex_lt:
-	call getrhs
+	calls getrhs,GRH,GRL
 	loda T1HI
 	xri_nz dia,0x80
 	str
@@ -1205,7 +1347,7 @@ ex_f:
 ; becomes $8000, which is right modulo 65536). P lives in T0 (so add16
 ; applies directly), X = T1, the multiplier is shifted out of T3.
 ex_mul:
-	call getrhs
+	calls getrhs,GRH,GRL
 	loda T0HI
 	cpy dia
 	str MDSGN            ; bit 7 = multiplier sign
@@ -1252,7 +1394,7 @@ mu_nx:
 ; T1HI xor T0HI). ERR = '2' (unless an error is already set) and T0 = 0 if
 ; the divisor is 0.
 ex_div:
-	call getrhs
+	calls getrhs,GRH,GRL
 	loda T0LO
 	eqli dia,0
 	jnz dv_nz
@@ -1326,72 +1468,31 @@ dv_nx:
 ; Outputs: T1 = left, T0 = right, IP past the right atom
 ; Clobbers: everything atom clobbers, plus RAM[T1LO/HI, T2LO/HI]
 getrhs:
-	enter
 	call incip
 	cpw T0LO,T0HI,T2LO,T2HI
-	call atom
+	calls atom,ATH,ATL
 	cpw T2LO,T2HI,T1LO,T1HI
-	leave
+	return GRH,GRL
 
 ; atom -- non-leaf. Optional unary '-' then atom0; result in T0.
 ; Inputs: IP   Outputs: T0 = value, IP advanced
 ; Clobbers: everything atom0 and neg16 clobber
 atom:
-	enter
 	calls skipsp,SKSPH,SKSPL
 	loda CHAR
 	eqli dia,0x2D
 	jnz at_pos           ; not '-'
 	call incip           ; consume unary '-'
-	call atom0
+	calls atom0,A0H,A0L
 	call neg16
-	leave
+	jmp atom_ret
 at_pos:
-	call atom0
-	leave
+	calls atom0,A0H,A0L
+atom_ret:
+	return ATH,ATL
 
-; push_ret -- leaf, reached by `enter` (slot B). Pushes the primary return
-; address RAM[255:254] onto the stack: SP -= 2, RAM[SP] = LSB, RAM[SP+1] = MSB
-; (SP is always even: the stack only moves in pairs from SPADDR = 250).
-; Inputs: RAM[254], RAM[255] = return address to save; RAM[SPADDR] = SP
-; Outputs: RAM[SPADDR] = SP-2; stack holds the saved address
-; Clobbers: dr, dia, dib, dob, mar, cf, RAM[SPADDR]
-push_ret:
-	loda SPADDR
-	sui_nz dia,2
-	tfr dia,SPADDR       ; RAM[SPADDR] = SP-2; dia = SP-2
-	lodb 254
-	ldr mar,dia          ; mar = SP-2
-	cpy dib
-	str                  ; RAM[SP-2] = RAM[254]
-	lodb 255
-	loda SPADDR
-	ldr1 mar,dia         ; mar = SP-1
-	cpy dib
-	str                  ; RAM[SP-1] = RAM[255]
-	returnb
-
-; leave_ret -- leaf, reached by `leave` (plain jmp). Pops the saved return
-; address back into RAM[255:254], then returns through it (falling into
-; ret_common). Never changes zf.
-; Inputs: RAM[SPADDR] = SP (LSB at [SP], MSB at [SP+1])
-; Outputs: RAM[254/255] restored; RAM[SPADDR] = SP+2; control returns to the
-;          caller of the routine that executed `leave`
-; Clobbers: dr, dia, dib, dob, mar, cf, RAM[SPADDR/254/255]
-leave_ret:
-	loda SPADDR
-	ldr mar,dia
-	lodb
-	cpy dib
-	str 254
-	loda SPADDR
-	ldr1 mar,dia
-	lodb
-	cpy dib
-	str 255
-	loda SPADDR
-	adi_nz dia,2
-	str
+; ret_common -- the shared plain `return` that leaf routines end with (`jmp ret_common`:
+; 17 bytes instead of an inline 52-byte return). Never changes zf.
 ret_common:
 	return
 	end

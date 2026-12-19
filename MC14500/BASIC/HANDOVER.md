@@ -17,17 +17,22 @@ and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 
 ## Status in one line
 
-**V1.2 (speed pass 1): private return slots, leaf inlining, LSB-first multiply.**
-`calls name,H,L` enters a routine that cannot be re-entered with its return
-address in its own two cells (no `enter`/`leave`); eight routines use it, the
-parenthesis group keeps the stack. `skipeol` and `add16` are leaves with their
-callees inlined, `*` runs LSB first and stops when the multiplier is used up
-(new macros `lsr_nz` / `rrc_nz`), and the banner is printed by entering
-`pr_str` directly. `mcbasic.asm` v1.2 is 19,264 bytes (+1.4% vs v1.1), banner
-`MC14500 pBASIC V1.2`; loop benchmark -31.4% clocks, one Mandelbrot point
--40.5%; regression 24/24. See `speed_report.md` (also what is left) and
-`instructions.md` v1.7. The slots are a cheaper variant of candidate 2 below;
-candidate 4 was done in v1.1. A fast C simulator of `computer.v`
+**V1.2 (speed passes): private return slots, leaf inlining, LSB-first multiply,
+parenthesis cycle on slots.**
+`calls name,H,L` enters a routine with its return address in its own two cells
+(no `enter`/`leave`); every routine that calls another one uses it (twelve),
+including the formerly recursive `expr1`/`getrhs`/`atom`/`atom0` group: only a
+`(` can re-enter that cycle, so `at_par` saves the slots (and T2) on the
+software stack with `par_save` / `par_rest` and nests at most 5 deep (error
+`!0` beyond). `skipeol` and `add16` are leaves with their callees inlined,
+`add16` uses the native `add_nz`/`adc_nz` chain, `*` runs LSB first and stops
+when the multiplier is used up (new macros `lsr_nz` / `rrc_nz`), and the banner
+is printed by entering `pr_str` directly. `mcbasic.asm` v1.2 is 20,337 bytes
+(+7.1% vs v1.1), banner `MC14500 pBASIC V1.2`; loop benchmark -41.0% clocks,
+`interp_test.py` v1.9; Mandelbrot point -46.9%; regression 24/24. See
+`speed_report.md` (also what is left) and `instructions.md` v1.7. The slots
+are a cheaper variant of candidate 2 below; candidate 4 was done in v1.1.
+A fast C simulator of `computer.v`
 (`tools/sim14500.c`, run it with `RUNSIM=runsim_c.sh bash tools/regress.sh`) runs
 the same regression in about 20 s and is cycle-accurate to within one clock on
 the 64M / 92M-clock benchmark runs; Verilator stays the reference.
@@ -40,7 +45,9 @@ test model `interp_test.py` v1.7 expects it), ~25-30% fewer clocks, regression
 23/23.** See `size_report.md`;
 `ASM/instructions.md` v1.5 documents the macro changes (`call` 51 B, `eqli`
 9 B, new `_nz` / `jmpr` / `ldr1` / `cpw`). Byte counts and the 74-byte
-non-leaf cost quoted below are the v1.0 figures.
+non-leaf cost quoted below are the v1.0 figures, and the sections below that describe `enter`/`leave`,
+`push_ret` and `leave_ret` are the v1.0/v1.1 design (v1.2 no longer uses them; see
+`speed_report.md`).
 
 **V1.0: feature-complete against pBASIC65c02** (`ASM/interp/mcbasic.asm`
 v1.0, 28,894 bytes of the 32,768 available, 3,874 free). Everything pBASIC

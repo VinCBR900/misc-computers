@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.8
+# interp_test.py -- v1.9
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -24,6 +24,8 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.9 -- the stress sentinels start at SENT_LO = 150 (page-0 cells 125-149 are
+#           the interpreter's return slots and parenthesis scratch).
 #   v1.8 -- banner V1.2; the stress sentinels start at SENT_LO = 145 (page-0 cells
 #           125-144 are the interpreter's private return slots).
 #   v1.7 -- the transcript starts with the banner "MC14500 pBASIC V1.1" + CR LF
@@ -200,7 +202,7 @@ ASK = [
     "WR 65",
 ]
 STACK_LIMIT = 154      # lowest address the stack may reach
-SENT_LO = 145          # sentinel band 145..249 (125-144 are return slots, 145-153 spare)
+SENT_LO = 150          # sentinel band 150..249 (125-149 are return slots and scratch, 150-153 spare)
 SETS = {"imm": IMM, "prog": PROG, "oom": OOM, "show": SHOW, "arith": ARITH, "ask": ASK, "paren": PAREN,
         "stress": STRESS}
 PRELOADS = {"oom": OOM_PRELOAD, "show": _load_showcase()}
