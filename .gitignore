@@ -8,6 +8,8 @@
 libasm/
 # MC14500 build products and generated files
 asm.exe
+sim14500
+sim14500.exe
 obj_dir/
 __pycache__/
 MC14500/ASM/**/*.txt
