@@ -1029,30 +1029,31 @@ pt_full:
 	ldmi ERR,0x33
 	jmp ret_common
 
-; skipeol -- leaf. Advances IP just past the next CR (fetch and incip are
-; inlined, so the loop makes no calls).
+; skipeol -- leaf. Advances IP just past the next CR. The loop makes no calls and
+; does not store CHAR (the byte is only compared); IP is incremented before the
+; branch because the increment keeps zf, so each character costs one jump.
 ; Inputs:  RAM[IPLO], RAM[IPHI]
 ; Outputs: IP just past the CR; RAM[CHAR] = 0x0D
-; Clobbers: dr, dia, dib, dob, mar, cf, rr, RAM[CHAR, 254/255] (via call/return)
+; Clobbers: dr, dia, dib, dob, mar, cf, zf, rr, RAM[CHAR, 254/255] (via call/return)
 skipeol:
 se_lp:
 	loda IPHI            ; fetch
 	lodb IPLO
 	pagr dia
 	ldr mar,dib
-	loda
-	cpy dia
+	loda                 ; dia = the byte at IP
 	page 0
-	str CHAR
+	eqli dia,0x0D        ; zf = 1 iff CR (the increment keeps zf)
 	loda IPLO            ; incip
 	inc_nz dia
 	str
-	loda IPHI
+	jnc se_nc
+	loda IPHI            ; carry into the high byte (1 time in 256)
 	incc_nz dia
 	str
-	loda CHAR
-	eqli dia,0x0D
+se_nc:
 	jnz se_lp
+	ldmi CHAR,0x0D
 	jmp ret_common
 
 ; findline -- non-leaf. Scans the stored program from $0100 for the first
@@ -1117,31 +1118,49 @@ fetch:
 	str CHAR
 	return
 
-; incip -- leaf. IP = IP + 1 (16-bit; carry from IPLO into IPHI).
+; incip -- leaf. IP = IP + 1 (16-bit). The high byte is only touched when the low
+; byte wraps (1 time in 256), which saves the 59 instructions of incc_nz.
 ; Inputs:  RAM[IPLO], RAM[IPHI]
-; Outputs: RAM[IPLO], RAM[IPHI] incremented; cf = carry out of IPHI; zf kept
+; Outputs: RAM[IPLO], RAM[IPHI] incremented; cf = carry out of IPLO (so 0 unless
+;          IPLO wrapped); zf kept
 ; Clobbers: dr, dia, dob, mar, cf, rr, RAM[254/255] (via call/return)
 incip:
 	loda IPLO
 	inc_nz dia
 	str
+	jnc ret_common       ; no carry into the high byte
 	loda IPHI
 	incc_nz dia
 	str
-	return
+	jmp ret_common
 
-; skipsp -- non-leaf. Advances IP over spaces (0x20); on return CHAR is the
-; first non-space character at IP (IP points at it).
+; skipsp -- slot routine (SKSP) without calls: fetch and incip are inlined, so a
+; call costs one pass of the loop (about 100 instructions) when there is nothing to
+; skip. Advances IP over spaces (0x20); on return CHAR is the first non-space
+; character at IP (IP points at it).
 ; Inputs:  RAM[IPLO], RAM[IPHI]
-; Outputs: IP advanced; RAM[CHAR]
-; Clobbers: everything fetch and incip clobber
+; Outputs: IP advanced; RAM[CHAR]; zf, dob, dia clobbered
+; Clobbers: dr, dia, dib, dob, mar, cf, zf, rr
 skipsp:
 sk_lp:
-	call fetch
-	loda CHAR
-	eqli dia,0x20
-	jnz skipsp_ret        ; not a space
-	call incip
+	loda IPHI            ; fetch
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda                 ; dia = the byte at IP
+	cpy dia              ; dob = the byte
+	loda                 ; dia = the byte again (page latch still on IP's page)
+	eqli dia,0x20        ; zf = 1 iff space (dob is not touched)
+	page 0
+	str CHAR             ; CHAR = the byte (zf kept)
+	jnz skipsp_ret       ; not a space
+	loda IPLO            ; incip
+	inc_nz dia
+	str
+	jnc sk_lp
+	loda IPHI
+	incc_nz dia
+	str
 	jmp sk_lp
 skipsp_ret:
 	return SKSPH,SKSPL
@@ -1410,9 +1429,60 @@ dv_d1:
 	call neg16           ; T0 = |dividend|
 dv_n1:
 	cpw T0LO,T0HI,T3LO,T3HI   ; T3 = Q = |dividend|
+; Common factors of two: while D is even, D = D/2 and Q = Q/2 (floor, so the
+; quotient is unchanged: floor(floor(n/2)/m) = floor(n/2m) for magnitudes). D is
+; never 0 here. A power of two (/2 /64 ...) ends with D = 1: no long division.
+dv_st:
+	loda T2LO
+	lsr_nz dia           ; cf = bit 0 of D
+	jc dv_odd
+	loda T2HI
+	lsr_nz dia
+	str
+	loda T2LO
+	rrc_nz dia
+	str                  ; D >>= 1
+	loda T3HI
+	lsr_nz dia
+	str
+	loda T3LO
+	rrc_nz dia
+	str                  ; Q >>= 1
+	jmp dv_st
+dv_odd:
+	loda T2LO
+	eqli dia,1
+	jnz dv_gen
+	loda T2HI
+	eqli dia,0
+	jz dv_q              ; D = 1: the quotient is Q
+dv_gen:
+	loda T3LO
+	eqli dia,0
+	jnz dv_g2
+	loda T3HI
+	eqli dia,0
+	jz dv_q              ; Q = 0: the quotient is 0
+dv_g2:
 	ldmi T1LO,0
 	str T1HI             ; R = 0
 	ldmi MDCNT,16
+; Leading zero bits of Q would only shift R = 0 along: shift them out first and
+; count them off, so the loop below runs once per significant bit of Q.
+dv_nrm:
+	loda T3HI
+	lsl_nz dia           ; cf = bit 15 of Q
+	jc dv_lp
+	loda T3LO
+	lsl_nz dia
+	str
+	loda T3HI
+	rlc_nz dia
+	str                  ; Q <<= 1
+	loda MDCNT
+	dec_nz dia
+	str
+	jmp dv_nrm
 dv_lp:
 	loda T3LO
 	lsl_nz dia
@@ -1440,6 +1510,7 @@ dv_nx:
 	loda
 	eqli dia,0
 	jnz dv_lp
+dv_q:
 	cpw T3LO,T3HI,T0LO,T0HI   ; T0 = quotient magnitude
 	loda MDSGN
 	lsl_nz dia
