@@ -1,5 +1,5 @@
 ; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-; mcbasic.asm -- v1.2
+; mcbasic.asm -- v1.3
 ; MC14500 Tiny BASIC. Assemble from the ASM directory:
 ;     mono asm.exe interp/mcbasic.asm
 ;
@@ -7,7 +7,7 @@
 ; https://github.com/VinCBR900/65c02-Tiny-BASIC
 ; 
 ; Usage: serial terminal on the UART (UART_rx = I/O 10). After reset it prints
-; the banner "MC14500 pBASIC V1.2" and then the prompt "> ".
+; the banner "MC14500 pBASIC V1.3" and then the prompt "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
 ; the program (see below); any other line is executed at once. Statements are
@@ -73,9 +73,9 @@
 ;     terminal must send characters slowly enough for the echo to finish.
 ;   - LIST prints the line number then one space, then the stored text.
 ;   - Serial timing constants are uncalibrated placeholders.
-;   - The banner text is a literal in the ldmi list before `main:` (ROM cannot
+;   - The banner text is a literal in the `rset` line before `main:` (ROM cannot
 ;     be read as data): change the version in BOTH the header and the banner.
-;     It is staged in IBUF (87..106) once, before the first prompt
+;     It is staged in IBUF (84..103) once, before the first prompt
 ;     and printed by entering the PRINT string loop (pr_str) directly.
 ;
 ; Page-0 map (approved): 0-7 T0-T3 scratch words (lo,hi); 8-9 IP; 10-11 PE
@@ -173,6 +173,12 @@
 ;           bytes. The banner now says V1.2.
 ;           Total versus v1.1 (18,991 bytes): 20,337 bytes (+7.1%); loop
 ;           benchmark -41.0%, Mandelbrot point -46.9% (see BASIC/speed_report.md).
+;   v1.3 -- the banner is staged with the assembler's `rset` directive
+;           (contributed, asm v1.1) instead of 20 ldmi: 22 cells (the text, its CR
+;           and IP) in 208 bytes instead of 396, which also drops the `PR"` prefix
+;           cells; text at IBUF (84..103), IP = IBUF, found cheapest of the start
+;           addresses 84..105. -188 bytes, 20,149 in all; no other change. The
+;           banner says V1.3 so that a ROM that differs from v1.2 can be told apart.
 
 T0LO equ 0
 T0HI equ 1
@@ -259,37 +265,17 @@ cv_lp:
 	ldmi PEHI,1          ; COLD: both COLD lines)
 
 ; banner -- printed once after reset (the demo build prints it too). ROM cannot be
-; read as data, so the text and its CR are written into IBUF with one ldmi per
-; character (18 B each; `ldmi IOCH,c` + `call putc` would be 69 B each) and
+; read as data, so the text and its CR are written into IBUF by `rset` (an assembler
+; directive, see ASM/instructions.md: it stores the cells in the order that needs the
+; fewest shift-register bits, 208 bytes for these 22 cells against 396 for ldmi) and
 ; printed by PRINT's string loop (pr_str), entered directly with IP at the first
 ; character: the missing closing quote ends the string at the CR, and the loop's
 ; exit (pr_nl) prints CR LF and leaves through dispatch's `return DSPH,DSPL`,
 ; which is why pr_str is entered with `calls ...,DSPH,DSPL` (a plain call would
-; return through stale cells). IBUF is free until getline fills it. Addresses are
-; IBUF+3.. (87..106): macro arguments cannot be expressions. Keep the text in
-; step with the version in the header.
-	ldmi 87,0x4D       ; 'M'
-	ldmi 88,0x43       ; 'C'
-	ldmi 89,0x31       ; '1'
-	ldmi 90,0x34       ; '4'
-	ldmi 91,0x35       ; '5'
-	ldmi 92,0x30       ; '0'
-	ldmi 93,0x30       ; '0'
-	ldmi 94,0x20       ; ' '
-	ldmi 95,0x70       ; 'p'
-	ldmi 96,0x42       ; 'B'
-	ldmi 97,0x41       ; 'A'
-	ldmi 98,0x53       ; 'S'
-	ldmi 99,0x49       ; 'I'
-	ldmi 100,0x43       ; 'C'
-	ldmi 101,0x20       ; ' '
-	ldmi 102,0x56       ; 'V'
-	ldmi 103,0x31       ; '1'
-	ldmi 104,0x2E       ; '.'
-	ldmi 105,0x32       ; '2'
-	ldmi 106,0x0D       ; '\r'
-	ldmi IPLO,87         ; IP = first text character (IBUF+3)
-	ldmi IPHI,0
+; return through stale cells). IBUF is free until getline fills it. rset needs
+; IEN = OEN = 1 (after `setup`), writes the current page (0) and clobbers RR, mar
+; and dob. Keep the text in step with the version in the header.
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.3\r"
 	calls pr_str,DSPH,DSPL
 
 ; main -- the read-eval loop; falls through the editor, run loop and error

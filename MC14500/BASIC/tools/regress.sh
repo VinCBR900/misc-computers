@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# regress.sh -- v1.11
+# regress.sh -- v1.12
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the
 #   transmitted bytes (+hex mode) with the expected hex. Prints PASS/FAIL
@@ -13,6 +13,9 @@
 # Clobbers: build products next to each test source.
 #
 # History:
+#   v1.12 -- 26 tests: added rset_test (the assembler's rset directive on the
+#           hardware model: 256-cell page dump against rset_test.expect) and
+#           rset_errors (tools/rsetcheck.py: bad rset lines, determinism, size).
 #   v1.11 -- RUNSIM env selects runsim.sh (Verilator, default) or runsim_c.sh
 #           (C simulator); PY env names the Python interpreter (default python3);
 #           no other change to the tests.
@@ -64,6 +67,13 @@ got=$(tr -s ' \n' ' ' < "$OUT/macro_size_test.out" 2>/dev/null | sed 's/ $//')
 exp=$(tr -s ' \n' ' ' < "$MC14500_ROOT/ASM/test_pgms/macro_size_test.expect" | sed 's/ $//')
 if [ "$got" == "$exp" ]; then echo "PASS macro_size_test"; pass=$((pass+1)); else echo "FAIL macro_size_test"; fail=$((fail+1)); fi
 run ram_preload_test "11 22 33 44 a5 55 00" +ram="$MC14500_ROOT/ASM/test_pgms/ram_preload_test.hex"
+# rset_test: 256 bytes (all of RAM page 1) out, so a longer clock limit than run() gives
+WALLCAP=300 bash "$HERE/$RUNSIM" test_pgms/rset_test.asm "$OUT/rset_test.out" +hex +idleclks=2000000 +maxclks=200000000 >/dev/null 2>&1
+got=$(tr -s ' \n' ' ' < "$OUT/rset_test.out" 2>/dev/null | sed 's/ $//')
+exp=$(tr -s ' \n' ' ' < "$MC14500_ROOT/ASM/test_pgms/rset_test.expect" | sed 's/ $//')
+if [ "$got" == "$exp" ]; then echo "PASS rset_test"; pass=$((pass+1)); else echo "FAIL rset_test"; fail=$((fail+1)); fi
+# rset_errors: assembler-only checks of the rset directive (needs asm.exe and mono)
+if "$PY" "$HERE/rsetcheck.py" >"$OUT/rset_errors.out" 2>&1; then echo "PASS rset_errors"; pass=$((pass+1)); else echo "FAIL rset_errors (see $OUT/rset_errors.out)"; fail=$((fail+1)); fi
 # interpreter: typed lines in, full transcript out, against the Python model
 # interp NAME SET ASM [IDLECLKS] [+ram=file]
 interp() {

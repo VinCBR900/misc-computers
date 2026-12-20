@@ -1,4 +1,8 @@
-# Speed passes -- interpreter v1.2
+<!--
+  Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+-->
+
+# Speed passes -- interpreter v1.2 and v1.3
 
 Goal: fewer executed instructions (4 clocks each) without touching the Verilog.
 Measured on the demo build with the `BASIC/optimisation/` programs; clocks are
@@ -16,6 +20,8 @@ runs (64M and 92M clocks) and produces identical output.
 | 4. native `add_nz`/`adc_nz` in `add16` | 3,877,744 (-3.0%) | 24,365,804 (-2.4%) | 19,264 B (-136) |
 | 5. parenthesis cycle on slots (`par_save` / `par_rest`) | 3,337,344 (-13.9%) | 21,731,204 (-10.8%) | 20,337 B (+1,073) |
 | **v1.2 total vs v1.1** | **-41.0%** | **-46.9%** | **+1,346 B (+7.1%)** |
+| 6. v1.3: banner staged by `rset` (size only; 752 clocks once per reset) | 3,336,592 (-0.0%) | 21,730,452 (-0.0%) | 20,149 B (-188) |
+| **v1.3 total vs v1.1** | **-41.0%** | **-46.9%** | **+1,158 B (+6.1%)** |
 
 `loop_baseline.bas` is 20 x `N=N+1` with `IF N<20 GOTO 20`; `mandel_1point.bas`
 is one non-escaping Mandelbrot point. Every transcript matches the Python
@@ -111,16 +117,31 @@ the banner but then returns through a stale or empty slot: on the v1.1 build it
 pops an empty software stack, on the slot build it restarts from reset in a
 loop.) -54 B.
 
+## 6. Banner staged by `rset` (v1.3)
+
+The banner text, its CR and IP were 22 cells written with `ldmi` (396 bytes).
+`rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.3\r"` (the assembler directive
+from `ASM/Program.cs` v1.1, `instructions.md` v1.8) stores them in 208 bytes
+by shifting only the bits that change from one cell to the next: -188 bytes, and
+752 fewer clocks once per reset. Of the start addresses 84..105 in IBUF, 84
+(IBUF itself) is the cheapest (208 bytes; the others 214..229). The banner now
+says V1.3 so that a ROM that differs from v1.2 can be told apart. The assembler
+output for every source that does not use `rset` is byte-identical to v1.0's
+(checked on every `.asm` in `ASM/`), and the directive is covered by
+`test_pgms/rset_test.asm` (all 256 cells of RAM page 1 compared after nine rset
+lines; a mutated assembler fails it) and `tools/rsetcheck.py`.
+
 ## Verification
 
-Regress 24/24 on Verilator and on the C simulator; `marlint.py` 86 uses / 0
-problems; macrocheck `lsr_nz` and `rrc_nz` PASS; `arithcheck.py` 0 mismatches for `*`, `+` and `-`;
-fuzz (differential, gate-level, 40 sessions against the v1.0 reference) all
-byte-identical apart from the banner (one session was first reported as a
-difference because the ROM file was being rebuilt during the run; re-run
-alone it is identical);
-8bitworkshop `check.py` prog / arith / paren: TX and screen match; `sync.sh
-check` clean.
+On the v1.3 ROM (20,149 bytes): regress 26/26 on Verilator and on the C
+simulator; `marlint.py` 86 uses / 0 problems; `arithcheck.py` 0 mismatches for
+`*`, `+` and `-` (1,225 pairs each); expression fuzz against the v1.0 reference
+ROM (4 seeds of 800 random expressions, nested parentheses beyond 5 deep,
+unbalanced parentheses, bad atoms): 0 differing batches; `fuzz_interp.py` (differential,
+gate-level, 40 random typed sessions against the v1.0 reference): all identical
+apart from the banner; 8bitworkshop `check.py` prog / arith / paren: TX and
+screen match; `sync.sh check` clean. (Run the fuzz on a copy of the ROM
+text: re-assembling `mcbasic.asm` while it runs gives a false difference.)
 
 ## What is left
 

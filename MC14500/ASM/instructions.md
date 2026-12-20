@@ -3,10 +3,21 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.7
+# Macro / ISA documentation -- v1.8
 
 ## Changelog
-- v1.7 (this revision): new zero-flag-free `lsr_nz [reg]` and `rrc_nz [reg]`
+- v1.8 (this revision): new assembler directive `rset <addr>=<value>[, ...]`
+  (assembler v1.1, `Program.cs`): initialises RAM cells with the fewest
+  instructions by exploiting that `mar` and `dob` are shift registers (see the
+  `rset` section after `ldmi`). 22 banner cells cost 208 bytes instead of the 396
+  of an `ldmi` list; `interp/mcbasic.asm` v1.3 uses it (-188 bytes). Programs
+  that do not use `rset` assemble to the same bytes as with v1.0 (checked on
+  every `.asm` in `ASM/`). Checked by `test_pgms/rset_test.asm` (run on the
+  hardware model by `BASIC/tools/regress.sh`) and `BASIC/tools/rsetcheck.py`.
+  The assembler and the C simulator are described in
+  `BASIC/tools/simulator_and_assembler.md`. Previous text archived as
+  `archive/instructions_pre_rset.md`; `macros.txt` is unchanged.
+- v1.7: new zero-flag-free `lsr_nz [reg]` and `rrc_nz [reg]`
   (22 and 20 bytes against 40 and 38 for `lsr`/`rrc`); same result in dob and
   the same carry out, zf is left undefined. Proven equivalent to `lsr`/`rrc`
   for all 256 values and both carry-ins by `BASIC/tools/macrocheck.py`
@@ -53,6 +64,11 @@
   and `rxdelh` / `rxdel` / `rxbit` (async serial receive primitives, see
   the serial I/O section below).
 - v1.0: original 89Mods documentation.
+
+**Usage**: how to build and run the assembler and the C simulator, the source
+format, the output files and the directives are in
+`BASIC/tools/simulator_and_assembler.md`; this file documents the instructions,
+macros and the `rset` directive.
 
 **Note**: `macros.txt` itself can't hold a comment header -- its parser
   treats any non-tab-indented, non-empty line as the start of a new macro
@@ -121,6 +137,42 @@ Stores immediate value into specified memory location. Immediate value is 8-bits
 Overwrites registers: mar, dob
 
 Example: `ldmi 10,0`
+
+## rset <addr>=<value>[, <addr>=<value> ...]
+
+An assembler directive (not a macro: it needs the text of strings and chooses an order, so it lives in `Program.cs`, assembler v1.1). Initialises RAM cells in the **current page** with the fewest instructions. `ldmi` costs 18 bytes a cell (`ldi mar` 9, `ldi dob` 8, `str` 1), because every cell is shifted in completely. But `mar` and `dob` are shift registers, so after one store the next store only has to shift in as many new bits as it takes for the register to hold the next value (often fewer than eight, because the bits already in the register move along), and `sto`/`stoc` write one bit of that stream each. `rset` stores the cells in the order that needs the fewest bit-stream instructions and expands to
+
+```
+ld 0                    ; RR = 1, so sto writes a 1 and stoc a 0
+sto/stoc mar  x n       ; only the new address bits, k <= 8
+sto/stoc dob  x m       ; only the new value bits, k <= 8
+nopf                    ; store (the same one-byte instruction as `str`)
+...                     ; and again for the next cell
+```
+
+A cell costs one `nopf` plus the number of differing address and value bits (at most 17 bytes, a lone cell 18 with the `ld 0`); cells whose addresses or values share bit patterns with the previous one cost much less.
+
+Syntax: a list of `<addr>=<value>` items separated by commas; blanks are free.
+- `<addr>`: a number (`10`, `0x0A`, `0b1010`), a character literal (`'A'`) or an `equ` symbol, 0..255. No expressions.
+- `<value>`: the same kinds of constant (one byte, 0..255), or a `"string"`: its bytes go to `<addr>`, `<addr>+1`, ... Escapes: `\"` `\\` `\r` `\n` `\t` `\0` `\xHH`. A character literal may be `','` (the comma is not a separator inside quotes).
+- The assembler strips comments at the first `;` and collapses runs of blanks to one *before* it parses the line, even inside a string: write `\x3B` for `;` and `\x20` for extra blanks.
+- Every address (including each string byte) may appear only once per `rset`; a string must not run past 255.
+
+Example (the interpreter's banner: text at IBUF, CR as the end, and the interpreter pointer `IP` set to the text):
+
+```
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.3\r"
+```
+
+The assembler prints `rset (line N): n cells in B bytes (ldmi would need 18*n)`. Measured: banner 22 cells 208 bytes (396), 64 random bytes 559 (1,152), 40 random cell/value pairs 371 (720). The order is found by a deterministic integer search (fixed seed, no floating point), so the same source always assembles to the same bytes; it is a good order, not proven the best one. Moving a table to a different start address can change the size by several percent: try a few (the banner is cheapest at IBUF itself, 208 bytes, against 214..229 for the other starts 85..105).
+
+Requirements and effects:
+- IEN and OEN must be 1 (after `setup`, as for every store).
+- Writes the page selected by the last `page`; it does not select one.
+- Clobbers RR (left at 1), `mar` and `dob`; `dia`, `dib`, `dr` and the flags are untouched.
+- The expansion contains only native instructions, so its size never depends on a later label. Unlike `ldmi` it cannot take label or `equ` arithmetic, and the addresses and values must be known when the line is read.
+
+Errors (the assembler stops and writes no output): `expected <addr>=<value>`, `bad address`, `bad value`, `unterminated string`, `unescaped quote inside a string`, `dangling backslash`, `unknown escape`, `bad \x escape`, `text after the closing quote`, `string runs past address 255`, `address N given more than once`, `nothing to store`, `character outside 0..255 in a string`.
 
 ## eqli [reg],[imm]
 

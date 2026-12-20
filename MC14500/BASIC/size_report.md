@@ -1,3 +1,7 @@
+<!--
+  Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+-->
+
 # Size pass -- interpreter v1.1 (macros.txt v1.5)
 
 Goal: reduce the ROM image of `ASM/interp/mcbasic.asm` without touching the
@@ -123,6 +127,11 @@ figures above are the v1.1 ones.) The text is a
 literal, so the version must be changed in the `mcbasic.asm` header and in the
 banner, and in `BANNER` in `interp_test.py` (the model every transcript test
 and the 8bitworkshop checks compare with).
+
+(v1.3: the 22 cells (text, CR, IP) are written by the assembler directive
+`rset` instead of `ldmi`: `rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.3\r"`
+is 208 bytes against 396, -188 B, ROM 20,149 B. See `speed_report.md` step 6 and
+`instructions.md` v1.8.)
 
 Not done: sharing the `pr_str` loop with `LIST` (a terminator cell instead of
 the fixed `"`) measured -74 B and passed all tests, but was left out as a

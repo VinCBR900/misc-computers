@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.9
+# interp_test.py -- v1.10
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -24,6 +24,7 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.10 -- banner V1.3 (mcbasic v1.3; the model is otherwise unchanged).
 #   v1.9 -- the stress sentinels start at SENT_LO = 150 (page-0 cells 125-149 are
 #           the interpreter's return slots and parenthesis scratch).
 #   v1.8 -- banner V1.2; the stress sentinels start at SENT_LO = 145 (page-0 cells
@@ -46,7 +47,7 @@
 import sys
 
 M = 0xFFFF
-BANNER = "MC14500 pBASIC V1.2"   # printed by mcbasic.asm after reset; keep in step
+BANNER = "MC14500 pBASIC V1.3"   # printed by mcbasic.asm after reset; keep in step
 STORE = 1792          # bytes of program store (pages 1-7)
 
 IMM = [
