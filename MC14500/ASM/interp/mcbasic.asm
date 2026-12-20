@@ -242,12 +242,19 @@ ATL equ 146
 A0H equ 147
 A0L equ 148
 PTMP equ 149          ; par_save/par_rest scratch pointer
+; GOTO hint (v1.4): the line number and header address of the last GOTO target, so a
+; loop's back-edge need not scan the program from the top (HPHI = 0: no hint)
+HNLO equ 150
+HNHI equ 151
+HPLO equ 152
+HPHI equ 153
 
 start:
 	setup
 	page 0
 	ldmi SPADDR,250
 	ldmi ERR,0
+	ldmi HPHI,0          ; no GOTO hint
 	ldmi VAROFF,VARS     ; clear the variables: zero RAM[VARS..VAREND-1]
 cv_lp:
 	loda VAROFF
@@ -344,6 +351,7 @@ m_edit:
 	jnc ed_e5            ; not the last line
 	cpw LPLO,LPHI,IPLO,IPHI   ; IP = start of the last line
 ed_wr:
+	ldmi HPHI,0          ; the program changes: no GOTO hint
 	cpw IPLO,IPHI,PELO,PEHI   ; PE = start of the new line (old last line gone)
 	loda BODY
 	ldr mar,dia
@@ -500,20 +508,32 @@ isletter:
 
 ; atom0 -- slot routine (A0). Decimal number (pnum), variable A..Z or '(' expr ')'.
 ; Anything else: ERR = '0', T0 = 0, IP not advanced.
-; Inputs: IP   Outputs: T0 = value, IP advanced, ERR
-; Clobbers: everything pnum/isletter/incip/expr1 clobber
+; Inputs: IP, RAM[CHAR] = the character at IP (atom has skipped the spaces)
+; Outputs: T0 = value, IP advanced, ERR
+; Clobbers: everything pnum/incip/expr1 clobber, DIGIT, VAROFF (isdigit and isletter
+;           are inlined)
 atom0:
-	calls skipsp,SKSPH,SKSPL
-	loda CHAR
+	loda CHAR            ; the caller (atom) has skipped the spaces
 	eqli dia,0x28        ; '('
 	jz at_par
-	call isdigit
+	loda
+	xri_nz dia,0x30      ; isdigit, inlined
+	tfr dia,DIGIT
+	sui_nz dia,10
 	jc at_nd             ; cf = 1: not a digit
 	calls pnum,PNUMH,PNUML
 	jmp atom0_ret
 at_nd:
-	call isletter        ; cf = 0: letter, VAROFF = the variable's address
-	jc at_bad
+	loda CHAR            ; isletter, inlined: VAROFF = VARS + 2*(CHAR-'A')
+	sui_nz dia,0x41
+	tfr dia,VAROFF
+	sui_nz dia,26
+	jc at_bad            ; cf = 1: not a letter
+	loda VAROFF
+	lsl_nz dia
+	tfr dia,VAROFF
+	adi_nz dia,VARS
+	str
 	loda VAROFF
 	ldr mar,dia
 	loda
@@ -948,6 +968,8 @@ dsp_goto:
 	loda FLN
 	eqli dia,1
 	jnz go_e1
+	cpw T1LO,T1HI,HNLO,HNHI           ; hint = this line (T1 = its number)
+	cpw IPLO,IPHI,HPLO,HPHI
 	ldmi JUMP,1
 	jmp dispatch_ret
 go_e1:
@@ -958,6 +980,7 @@ go_e1:
 ; RUN: IP = $0100, JUMP = 1.
 ; END: IP = PE, JUMP = 1 (the run loop sees the end).
 dsp_new:
+	ldmi HPHI,0          ; no GOTO hint
 	ldmi PELO,0
 	ldi dob,1
 	str PEHI
@@ -1087,6 +1110,15 @@ se_nc:
 ; Clobbers: T0, CHAR, everything fetch/incip clobber
 findline:
 	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = wanted
+	loda HPHI
+	eqli dia,0
+	jz fl_top            ; no hint
+	cpw HNLO,HNHI,T0LO,T0HI
+	call sub16           ; T0 = wanted - hint number; cf = 1 iff wanted >= it
+	jnc fl_top
+	cpw HPLO,HPHI,IPLO,IPHI   ; start at the hinted line
+	jmp fl_lp
+fl_top:
 	ldmi IPLO,0
 	ldi dob,1
 	str IPHI
@@ -1303,16 +1335,27 @@ add16:
 	str
 	jmp ret_common
 
-; pnum -- non-leaf. Parses unsigned decimal digits at IP into T0 (T0 = 10*T0
-; + digit per digit: 2T0 -> T1, 8T0 -> T0, T0 += T1, T0 += digit (8-bit add)).
-; Inputs:  RAM[IPLO], RAM[IPHI] -> first character
-; Outputs: RAM[T0LO/HI] = value mod 65536 (0 if no digits); IP -> first
-;          non-digit (not consumed); RAM[CHAR] = that character
+; pnum -- non-leaf. Parses unsigned decimal digits at IP into T0. The first digit is
+; taken from RAM[DIGIT] (T0 = DIGIT); every further digit does T0 = 10*T0 + digit
+; (2T0 -> T1, 8T0 -> T0, T0 += T1, T0 += digit with an 8-bit add).
+; Inputs:  RAM[IPLO], RAM[IPHI] -> first character, which must be a digit, and
+;          RAM[DIGIT] = its value (isdigit / the inlined test in atom0 leave it)
+; Outputs: RAM[T0LO/HI] = value mod 65536; IP -> first non-digit (not consumed);
+;          RAM[CHAR] = that character
 ; Clobbers: T1, CHAR, DIGIT, everything add16 clobbers. fetch, isdigit, the shifts and
 ;           incip are inlined (v1.4: each call cost 103 instructions of call/return).
 pnum:
-	ldmi T0LO,0
-	str T0HI
+	loda DIGIT           ; the first digit: both callers have just classified the
+	cpy dia              ; character at IP, so T0 = DIGIT without the multiply
+	str T0LO
+	ldmi T0HI,0
+	loda IPLO            ; incip, inlined
+	inc_nz dia
+	str
+	jnc pn_lp
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
 pn_lp:
 	loda IPHI            ; fetch and isdigit, inlined
 	lodb IPLO
@@ -1645,6 +1688,7 @@ atom:
 	eqli dia,0x2D
 	jnz at_pos           ; not '-'
 	call incip           ; consume unary '-'
+	calls skipsp,SKSPH,SKSPL          ; atom0 expects CHAR = the first non-space
 	calls atom0,A0H,A0L
 	call neg16
 	jmp atom_ret

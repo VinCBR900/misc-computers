@@ -28,7 +28,10 @@
 #           with L = len(text) + 2 (the distance from the L byte to the next line).
 #           ram_image writes the L byte, the store model charges len + 4 bytes a
 #           line, and the oom set is re-derived for the 4-byte overhead (same 16
-#           bytes free, same layout trick: see OOM_PRELOAD).
+#           bytes free, same layout trick: see OOM_PRELOAD). The stress sentinels
+#           start at SENT_LO = 154 (page-0 cells 150-153 are the GOTO hint of
+#           v1.4). The prog set gains GOTO-hint cases (repeat, nearer, farther
+#           targets; edits and NEW after a GOTO).
 #   v1.10 -- banner V1.3 (mcbasic v1.3; the model is otherwise unchanged).
 #   v1.9 -- the stress sentinels start at SENT_LO = 150 (page-0 cells 125-149 are
 #           the interpreter's return slots and parenthesis scratch).
@@ -94,6 +97,19 @@ PROG = [
     "NEW", "10 A=1", "20 A=2", "30 A=3", "25 A=9", "LIST", "15 A=8", "LIST",
     "NEW", '266 PRINT "H"', "GOTO 10", "GOTO 266", "GOTO 522", "GOTO 10+256", "LIST",
     '300 PRINT "J"', "GOTO 300", "GOTO 44", "GOTO 300-256",
+    # GOTO hint (mcbasic v1.4 remembers the last GOTO target): repeats, nearer and
+    # farther targets, and edits / NEW after a GOTO must not leave a stale hint
+    "NEW", "10 PRINT 1", "20 PRINT 2", "30 PRINT 3", "40 PRINT 4",
+    "GOTO 30", "GOTO 30", "GOTO 40", "GOTO 20", "GOTO 40", "GOTO 10", "GOTO 25", "GOTO 41",
+    "GOTO 30", "50 PRINT 5", "GOTO 50", "GOTO 30", "50 PRINT 55555", "GOTO 50", "50", "GOTO 50",
+    "GOTO 40", "40 PRINT 44", "GOTO 40", "GOTO 30", "40", "GOTO 40", "GOTO 30",
+    "NEW", "5 PRINT 666666", "10 PRINT 7", "30 PRINT 8", "GOTO 30", "GOTO 10", "GOTO 5",
+    "NEW", "5 PRINT 9", "7 PRINT 1", "9 PRINT 2", "GOTO 9", "GOTO 7", "GOTO 9", "NEW",
+    "300 PRINT 3", "301 PRINT 4", "GOTO 301", "GOTO 300", "GOTO 301", "GOTO 300-256",
+    "NEW", "10 PRINT 1", "20 PRINT 2", "30 PRINT 3", "40 PRINT 4", "GOTO 40",
+    "40", "30", "20", "50 PRINT 5", "GOTO 50", "GOTO 10",       # hint beyond the new end
+    "NEW", "10 PRINT 1", "20 PRINT 2", "30 PRINT 3", "40 PRINT 4", "GOTO 40",
+    "40", "30", "20", "25 PRINT 123456789012345", "GOTO 25", "GOTO 10",   # hint inside a new line
 ]
 
 # oom: the store is preloaded (by the testbench, +ram=) with 42 lines filling
@@ -209,7 +225,7 @@ ASK = [
     "WR 65",
 ]
 STACK_LIMIT = 154      # lowest address the stack may reach
-SENT_LO = 150          # sentinel band 150..249 (125-149 are return slots and scratch, 150-153 spare)
+SENT_LO = 154          # sentinel band 154..249 = the stack (125-148 return slots, 149 scratch, 150-153 GOTO hint)
 SETS = {"imm": IMM, "prog": PROG, "oom": OOM, "show": SHOW, "arith": ARITH, "ask": ASK, "paren": PAREN,
         "stress": STRESS}
 PRELOADS = {"oom": OOM_PRELOAD, "show": _load_showcase()}
