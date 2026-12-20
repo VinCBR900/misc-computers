@@ -17,6 +17,16 @@ and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 
 ## Status in one line
 
+**V1.3: the banner is staged by the new assembler directive `rset`** (`ASM/Program.cs`
+v1.1, documented in `instructions.md` v1.8): 22 cells in 208 bytes instead of 396,
+`mcbasic.asm` v1.3 is 20,149 bytes (-188 vs v1.2; +6.1% vs v1.1), banner
+`MC14500 pBASIC V1.3`, `interp_test.py` v1.10; clocks unchanged except 752 once per
+reset. Assembler output for programs without `rset` is byte-identical to v1.0.
+`regress.sh` v1.12 has 26 tests (added `rset_test`, the hardware check of the
+directive, and `rset_errors`, `tools/rsetcheck.py`); 26/26 on Verilator and on
+the C simulator. `tools/simulator_and_assembler.md` is the guide to the assembler
+and the C simulator (build, source format, options, tests, gotchas).
+
 **V1.2 (speed passes): private return slots, leaf inlining, LSB-first multiply,
 parenthesis cycle on slots.**
 `calls name,H,L` enters a routine with its return address in its own two cells
@@ -29,7 +39,7 @@ software stack with `par_save` / `par_rest` and nests at most 5 deep (error
 when the multiplier is used up (new macros `lsr_nz` / `rrc_nz`), and the banner
 is printed by entering `pr_str` directly. `mcbasic.asm` v1.2 is 20,337 bytes
 (+7.1% vs v1.1), banner `MC14500 pBASIC V1.2`; loop benchmark -41.0% clocks,
-`interp_test.py` v1.9; Mandelbrot point -46.9%; regression 24/24. See
+`interp_test.py` v1.9; Mandelbrot point -46.9%; regression 24/24 (v1.2). See
 `speed_report.md` (also what is left) and `instructions.md` v1.7. The slots
 are a cheaper variant of candidate 2 below; candidate 4 was done in v1.1.
 A fast C simulator of `computer.v`
@@ -653,7 +663,7 @@ set, and check by mutation that the new cases fail for a broken copy.
   the port section.
 - `MC14500/BASIC/` — this file, `pBASIC65c02.asm` (reference interpreter,
   NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c`, `arithcheck.py`,
-  `regress.sh` v1.11 with the older versions in `tools/archive/`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
+  `regress.sh` v1.12 with the older versions in `tools/archive/`, `rsetcheck.py`, `simulator_and_assembler.md`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
   (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md`).
 - Generated and ignored: `asm.exe`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
-# copyright.py -- v1.1
+# copyright.py -- v1.2
 #
 # WHAT: puts the right copyright notice at the top of every text source file of
 #   the MC14500 work (the directories MC14500/ and mc14500_8bitworkshop/ ONLY:
@@ -29,6 +29,11 @@
 # OUTPUT: one line per changed (or, with --check, missing) file and a summary.
 #
 # HISTORY
+#   v1.2 -- MC14500/ASM/Program.cs is now a file modified by us (rset directive,
+#           assembler v1.1): moved from THOLIN to BOTH (its archived v1.0 is archive/Program_v1.0.cs.txt, a data file).
+#           .c files get the // style (sim14500.c) and .expect files are data;
+#           speed_report.md, size_report.md and the generated macro_size_test.asm
+#           got their notices. Old version in archive/copyright_v1.1.py.
 #   v1.1 -- only MC14500/ and mc14500_8bitworkshop/ (the root README.md is no longer
 #           covered); Mango One files get an attribution line. Old version in
 #           archive/copyright_v1.0.py.
@@ -50,7 +55,6 @@ ROOTS = ("MC14500/", "mc14500_8bitworkshop/")
 # files created by 89Mods/Tholin, unchanged (the upstream commit 88930ac holds them)
 THOLIN = """
 MC14500/ASM/ASM.csproj
-MC14500/ASM/Program.cs
 MC14500/ASM/test_pgms/13_hellorlds.asm
 MC14500/ASM/test_pgms/13_hellorlds_advanced.asm
 MC14500/ASM/test_pgms/counter.asm
@@ -83,6 +87,7 @@ MC14500/VerilogImpl/mc14500/test.py
 
 # files created by 89Mods/Tholin and modified by us (and their archived versions)
 BOTH = """
+MC14500/ASM/Program.cs
 MC14500/ASM/instructions.md
 MC14500/ASM/archive/instructions_pre_pagr.md
 MC14500/ASM/archive/instructions_pre_rr.md
@@ -104,7 +109,7 @@ mc14500_8bitworkshop/signetics_term.v
 """.split()
 
 # never touched (see the header)
-SKIP_EXT = (".hex", ".bas", ".txt", ".patch", ".kicad_sch", ".kicad_pcb", ".pdf", ".exe")
+SKIP_EXT = (".hex", ".bas", ".txt", ".expect", ".patch", ".kicad_sch", ".kicad_pcb", ".pdf", ".exe")
 SKIP_FILES = set("""
 LICENSE
 .gitignore
@@ -138,7 +143,7 @@ def origin(path):
 def style(path):
     name = os.path.basename(path)
     ext = os.path.splitext(name)[1]
-    if ext in (".v", ".cpp", ".cs", ".ts", ".js"):
+    if ext in (".v", ".c", ".cpp", ".cs", ".ts", ".js"):
         return "//"
     if ext in (".py", ".sh") or name == "Makefile":
         return "#"
