@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.10
+# interp_test.py -- v1.11
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -24,6 +24,11 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.11 -- stored line format of mcbasic v1.4: [number lo, number hi, L, text, CR]
+#           with L = len(text) + 2 (the distance from the L byte to the next line).
+#           ram_image writes the L byte, the store model charges len + 4 bytes a
+#           line, and the oom set is re-derived for the 4-byte overhead (same 16
+#           bytes free, same layout trick: see OOM_PRELOAD).
 #   v1.10 -- banner V1.3 (mcbasic v1.3; the model is otherwise unchanged).
 #   v1.9 -- the stress sentinels start at SENT_LO = 150 (page-0 cells 125-149 are
 #           the interpreter's return slots and parenthesis scratch).
@@ -92,23 +97,24 @@ PROG = [
 ]
 
 # oom: the store is preloaded (by the testbench, +ram=) with 42 lines filling
-# $0100-$07EF exactly (PE = $07F0, 16 bytes free). Line 6 is sized so that the
-# line after it starts at $01F0, whose low byte equals PE's (end-of-program
-# test must compare both bytes).
+# $0100-$07EF exactly (PE = $07F0, 16 bytes free; a line takes len + 4 bytes).
+# Line 6 is sized so that the line after it starts at $01F0, whose low byte
+# equals PE's (end-of-program test must compare both bytes).
 def _fill(n, size):
     return ("LINE%02d " % n + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")[:size]
 OOM_PRELOAD = [[n, _fill(n, 40)] for n in range(1, 6)]
-OOM_PRELOAD.append([6, _fill(6, 22)])
-OOM_PRELOAD += [[n, _fill(n, 40)] for n in range(7, 42)]
+OOM_PRELOAD.append([6, _fill(6, 16)])
+OOM_PRELOAD += [[n, _fill(n, 39)] for n in range(7, 41)]
+OOM_PRELOAD.append([41, _fill(41, 38)])
 OOM_PRELOAD.append([42, "LAST LINE" + "-" * 19])
 OOM = [
-    "50 12345678901234",        # 17 bytes > 16 free: !3
-    "50 1234567890123",         # 16 bytes: fits exactly, store full ($0800)
+    "50 1234567890123",         # 13 characters = 17 bytes > 16 free: !3
+    "50 123456789012",          # 12 characters = 16 bytes: fits exactly, store full ($0800)
     "60 X",                     # full: !3
     "70",                       # deleting a line that is not there: nothing
-    "50 A",                     # replace the last line with a shorter one
-    "55 1234567890123",         # 16 bytes > 12 free: !3
-    "55 123456789",             # 12 bytes: fits exactly
+    "50 A",                     # replace the last line with a shorter one (5 bytes: 11 free)
+    "55 12345678",              # 8 characters = 12 bytes > 11 free: !3
+    "55 1234567",               # 7 characters = 11 bytes: fits exactly
     "LIST",
     '42 PRINT "BACK"',          # below the last line: !5
     "55 PRINT 1234567890123456789012345678901234",  # replace last, longer: !3, 55 lost
@@ -210,11 +216,11 @@ PRELOADS = {"oom": OOM_PRELOAD, "show": _load_showcase()}
 
 
 def ram_image(prog):
-    """+ram= image (logical order): program text from $0100, PE at 10/11."""
+    """+ram= image (logical order): program lines from $0100 ([lo, hi, L, text, CR]), PE at 10/11."""
     img = {}
     a = 0x100
     for n, t in prog:
-        for byte in [n & 255, n >> 8] + [ord(c) for c in t] + [13]:
+        for byte in [n & 255, n >> 8, len(t) + 2] + [ord(c) for c in t] + [13]:
             img[a] = byte
             a += 1
     img[10], img[11] = a & 255, a >> 8
@@ -444,8 +450,8 @@ class Interp:
             self.prog.pop()                      # the old last line is gone
         if text == '':
             return ''
-        used = sum(len(t) + 3 for _, t in self.prog)
-        if used + len(text) + 3 > STORE:
+        used = sum(len(t) + 4 for _, t in self.prog)
+        if used + len(text) + 4 > STORE:
             return '3'
         self.prog.append([num, text])
         return ''

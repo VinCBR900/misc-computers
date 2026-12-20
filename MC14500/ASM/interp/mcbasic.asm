@@ -297,8 +297,14 @@ main:
 rl_top:                  ; run loop (GOTO/RUN/END/NEW at the prompt: IP is set)
 	call ipispe
 	jc m_chk             ; end of the program
-	call incip
-	call incip           ; skip the line-number header
+	loda IPLO            ; IP + 3: skip the 3-byte header (number, L)
+	adi_nz dia,3
+	str
+	jnc rl_hd
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+rl_hd:
 	ldmi JUMP,0
 	calls dispatch,DSPH,DSPL
 	loda ERR
@@ -332,6 +338,7 @@ m_edit:
 	cpw IPLO,IPHI,LPLO,LPHI   ; equal: legal only for the LAST line
 	call incip
 	call incip
+	call incip
 	call skipeol
 	call ipispe
 	jnc ed_e5            ; not the last line
@@ -343,16 +350,27 @@ ed_wr:
 	loda
 	eqli dia,0x0D
 	jz m_chk             ; empty text: deleted
-	loda T1LO
+	loda IDX             ; L = text length + 2 = (IBUF + IDX) - BODY + 2 (IBUF = 84)
+	adi_nz dia,86           ; IBUF + 2
+	tfr dia,TMP
+	lodb BODY
+	sub_nz
+	str T2LO
+	ldmi TMP,T1LO        ; store the header: cells T1LO, T1HI, T2LO = number lo, hi, L
+ed_hd:
+	loda TMP
+	ldr mar,dia
+	loda
 	cpy dia
 	str CHAR
 	call put
 	jz m_chk             ; store full (ERR '3')
-	loda T1HI
-	cpy dia
-	str CHAR
-	call put
-	jz m_chk
+	loda TMP
+	inc_nz dia
+	str
+	loda
+	eqli dia,5           ; T2LO + 1
+	jnz ed_hd
 ed_cp:
 	loda BODY
 	ldr mar,dia
@@ -970,6 +988,7 @@ sli_lp:
 	call fetch
 	str T0HI
 	call incip
+	call incip           ; skip the L byte
 	calls prt16,PR16H,PR16L           ; line number (clobbers T0-T3; LP is untouched)
 	ldmi IOCH,0x20
 	call putc
@@ -1049,56 +1068,118 @@ se_lp:
 	str
 	jnc se_nc
 	loda IPHI            ; carry into the high byte (1 time in 256)
-	incc_nz dia
+	inc_nz dia           ; (cf is 1 here)
 	str
 se_nc:
 	jnz se_lp
 	ldmi CHAR,0x0D
 	jmp ret_common
 
-; findline -- non-leaf. Scans the stored program from $0100 for the first
-; line whose number is >= T0 (unsigned compare).
+; findline -- non-leaf (slot FNDL). Scans the stored program from $0100 for the
+; first line whose number is >= T0 (unsigned compare). A stored line is
+; [number lo, number hi, L, text..., CR] with L = (text length + 2) = the distance
+; from the L byte to the next line's header, so a line that is passed costs one
+; pass of the loop (no scan of its characters).
 ; Inputs:  T0 = line number wanted, RAM[PE]
 ; Outputs: IP = start of that line's header (or PE); RAM[FLN] = 0 no such
 ;          line (IP = PE), 1 line number equal, 2 first line number greater;
 ;          T1 = the wanted number (kept)
-; Clobbers: T0, LP, CHAR, everything fetch/incip/sub16 clobber
+; Clobbers: T0, CHAR, everything fetch/incip clobber
 findline:
-	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = wanted (sub16 never changes T1)
+	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = wanted
 	ldmi IPLO,0
 	ldi dob,1
 	str IPHI
 fl_lp:
-	call ipispe
-	jnc fl_more
-	ldmi FLN,0
+	loda IPLO            ; IP == PE ? (ipispe inlined; the high bytes are only
+	lodb PELO            ; compared when the low bytes are equal)
+	xor
+	jnz fl_more
+	loda IPHI
+	lodb PEHI
+	xor
+	jnz fl_more
+	ldmi FLN,0           ; end of the program: none
 	jmp findline_ret
 fl_more:
-	cpw IPLO,IPHI,LPLO,LPHI   ; LP = this line's header
-	call fetch
+	loda IPHI            ; T0LO = number lo (fetch, then incip, inlined)
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
+	cpy dia
+	page 0
 	str T0LO
-	call incip
-	call fetch
-	str T0HI             ; T0 = stored line number
-	call incip           ; IP -> body
-	call sub16           ; T0 = wanted - stored; cf = 1 iff wanted >= stored
-	jnc fl_gt
-	loda T0LO
-	eqli dia,0
-	jnz fl_skip
-	loda T0HI
-	eqli dia,0
-	jnz fl_skip
-	ldmi FLN,1           ; equal
-	jmp fl_f
-fl_gt:
-	ldmi FLN,2
-fl_f:
-	cpw LPLO,LPHI,IPLO,IPHI   ; IP = header of the candidate line
-	jmp findline_ret
+	loda IPLO
+	inc_nz dia
+	str
+	jnc fl_h
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+fl_h:
+	loda IPHI            ; T0HI = number hi
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
+	cpy dia
+	page 0
+	str T0HI
+	loda IPLO
+	inc_nz dia
+	str
+	jnc fl_l
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+fl_l:
+	loda IPHI            ; CHAR = L, IP -> the L byte
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
+	cpy dia
+	page 0
+	str CHAR
+	loda T1LO            ; T0 = wanted - stored - 1 (inline sub16, borrow in)
+	lodb T0LO
+	clc
+	suc_nz
+	str
+	loda T1HI
+	lodb T0HI
+	suc_nz
+	str
+	jnc fl_fnd           ; borrow: stored >= wanted
 fl_skip:
-	call skipeol
+	loda IPLO            ; IP = next line's header (L bytes on)
+	lodb CHAR
+	add_nz
+	str IPLO
+	jnc fl_lp
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
 	jmp fl_lp
+fl_fnd:
+	ldmi FLN,2           ; the difference is $FFFF iff stored == wanted
+	loda T0LO
+	eqli dia,0xFF
+	jnz fl_f
+	loda T0HI
+	eqli dia,0xFF
+	jnz fl_f
+	ldmi FLN,1           ; equal
+fl_f:
+	loda IPLO            ; IP = the header: back over the L byte and the number
+	sui_nz dia,2
+	str
+	jc findline_ret      ; no borrow
+	loda IPHI
+	dec_nz dia
+	str
+	jmp findline_ret
 findline_ret:
 	return FNDLH,FNDLL
 
@@ -1119,7 +1200,8 @@ fetch:
 	return
 
 ; incip -- leaf. IP = IP + 1 (16-bit). The high byte is only touched when the low
-; byte wraps (1 time in 256), which saves the 59 instructions of incc_nz.
+; byte wraps (1 time in 256), and then with a plain inc_nz (the carry is known to
+; be 1), which saves the instructions of incc_nz on the other 255 times.
 ; Inputs:  RAM[IPLO], RAM[IPHI]
 ; Outputs: RAM[IPLO], RAM[IPHI] incremented; cf = carry out of IPLO (so 0 unless
 ;          IPLO wrapped); zf kept
@@ -1130,7 +1212,7 @@ incip:
 	str
 	jnc ret_common       ; no carry into the high byte
 	loda IPHI
-	incc_nz dia
+	inc_nz dia           ; (cf is 1 here)
 	str
 	jmp ret_common
 
@@ -1159,7 +1241,7 @@ sk_lp:
 	str
 	jnc sk_lp
 	loda IPHI
-	incc_nz dia
+	inc_nz dia           ; (cf is 1 here)
 	str
 	jmp sk_lp
 skipsp_ret:
@@ -1175,18 +1257,6 @@ isdigit:
 	xri_nz dia,0x30      ; dob = CHAR xor '0'
 	tfr dia,DIGIT        ; RAM[DIGIT] = dob; dia = DIGIT
 	sui_nz dia,10        ; cf = 1 (no borrow) iff DIGIT >= 10
-	jmp ret_common
-
-; shl16 -- leaf. T0 = T0 << 1 (16-bit).
-; Inputs: RAM[T0LO], RAM[T0HI]   Outputs: shifted; cf = bit shifted out
-; Clobbers: dr, dia, dob, mar, cf, rr, RAM[254/255] (via call/return)
-shl16:
-	loda T0LO
-	lsl_nz dia
-	str
-	loda T0HI
-	rlc_nz dia
-	str
 	jmp ret_common
 
 ; neg16 -- leaf. T0 = -T0 (two's complement, 16-bit).
@@ -1234,29 +1304,64 @@ add16:
 	jmp ret_common
 
 ; pnum -- non-leaf. Parses unsigned decimal digits at IP into T0 (T0 = 10*T0
-; + digit per digit: 2T0 -> T1, 8T0 -> T0, T0 += T1, T1 = digit, T0 += T1).
+; + digit per digit: 2T0 -> T1, 8T0 -> T0, T0 += T1, T0 += digit (8-bit add)).
 ; Inputs:  RAM[IPLO], RAM[IPHI] -> first character
 ; Outputs: RAM[T0LO/HI] = value mod 65536 (0 if no digits); IP -> first
 ;          non-digit (not consumed); RAM[CHAR] = that character
-; Clobbers: T1, everything fetch/isdigit/add16/shl16/incip clobber
+; Clobbers: T1, CHAR, DIGIT, everything add16 clobbers. fetch, isdigit, the shifts and
+;           incip are inlined (v1.4: each call cost 103 instructions of call/return).
 pnum:
 	ldmi T0LO,0
 	str T0HI
 pn_lp:
-	call fetch
-	call isdigit
-	jc pnum_ret         ; cf = 1: not a digit
-	call shl16           ; T0 = 2*T0
-	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = 2*T0
-	call shl16
-	call shl16           ; T0 = 8*old T0
-	call add16           ; T0 = 10*old T0
-	loda DIGIT
+	loda IPHI            ; fetch and isdigit, inlined
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
 	cpy dia
-	str T1LO
-	ldmi T1HI,0          ; T1 = DIGIT
-	call add16           ; T0 += DIGIT
-	call incip
+	page 0
+	tfr dia,CHAR         ; CHAR = the byte, dia = the byte
+	xri_nz dia,0x30      ; dob = CHAR xor '0'
+	tfr dia,DIGIT
+	sui_nz dia,10        ; cf = 1 iff not a digit
+	jc pnum_ret
+	loda T0LO
+	lsl_nz dia
+	str
+	loda T0HI
+	rlc_nz dia
+	str           ; T0 = 2*T0
+	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = 2*T0
+	loda T0LO
+	lsl_nz dia
+	str
+	loda T0HI
+	rlc_nz dia
+	str
+	loda T0LO
+	lsl_nz dia
+	str
+	loda T0HI
+	rlc_nz dia
+	str
+	call add16           ; T0 = 10*old T0
+	loda T0LO            ; T0 += DIGIT (8-bit add, carry into T0HI)
+	lodb DIGIT
+	add_nz
+	str T0LO
+	jnc pn_nc
+	loda T0HI
+	inc_nz dia           ; (cf is 1 here)
+	str
+pn_nc:
+	loda IPLO            ; incip, inlined
+	inc_nz dia
+	str
+	jnc pn_lp
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
 	jmp pn_lp
 pnum_ret:
 	return PNUMH,PNUML
