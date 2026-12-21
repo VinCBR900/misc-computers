@@ -6,7 +6,7 @@
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
 #   python3 interp_test.py [set] text     expected transcript as text
 # set = imm (default: immediate-mode statements), prog (program store, RUN,
-# GOTO, IF, LIST ...), arith (* / < operators), paren (parentheses), ask (ASK), stress (deepest nesting; stack depth check), oom (store nearly full) and show (showcase.bas): the
+# GOTO, IF, LIST ...), hint (the GOTO hint of mcbasic v1.4), arith (* / < operators), paren (parentheses), ask (ASK), stress (deepest nesting; stack depth check), oom (store nearly full) and show (showcase.bas): the
 # last two need the demo build (mk_demo.py) and the RAM image from
 # `python3 interp_test.py <set> ram`.
 #   python3 interp_test.py <set> ram   print the +ram= preload image (only for
@@ -24,14 +24,15 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
-#   v1.11 -- stored line format of mcbasic v1.4: [number lo, number hi, L, text, CR]
+#   v1.11 -- banner V1.4; stored line format of mcbasic v1.4: [number lo, number hi, L, text, CR]
 #           with L = len(text) + 2 (the distance from the L byte to the next line).
 #           ram_image writes the L byte, the store model charges len + 4 bytes a
 #           line, and the oom set is re-derived for the 4-byte overhead (same 16
 #           bytes free, same layout trick: see OOM_PRELOAD). The stress sentinels
 #           start at SENT_LO = 154 (page-0 cells 150-153 are the GOTO hint of
-#           v1.4). The prog set gains GOTO-hint cases (repeat, nearer, farther
-#           targets; edits and NEW after a GOTO).
+#           v1.4). New set hint: GOTO-hint cases (repeat, nearer and farther
+#           targets; edits and NEW after a GOTO; a separate set because the
+#           Verilator testbench takes at most 1024 input bytes and prog is at 1,015).
 #   v1.10 -- banner V1.3 (mcbasic v1.3; the model is otherwise unchanged).
 #   v1.9 -- the stress sentinels start at SENT_LO = 150 (page-0 cells 125-149 are
 #           the interpreter's return slots and parenthesis scratch).
@@ -55,7 +56,7 @@
 import sys
 
 M = 0xFFFF
-BANNER = "MC14500 pBASIC V1.3"   # printed by mcbasic.asm after reset; keep in step
+BANNER = "MC14500 pBASIC V1.4"   # printed by mcbasic.asm after reset; keep in step
 STORE = 1792          # bytes of program store (pages 1-7)
 
 IMM = [
@@ -97,8 +98,12 @@ PROG = [
     "NEW", "10 A=1", "20 A=2", "30 A=3", "25 A=9", "LIST", "15 A=8", "LIST",
     "NEW", '266 PRINT "H"', "GOTO 10", "GOTO 266", "GOTO 522", "GOTO 10+256", "LIST",
     '300 PRINT "J"', "GOTO 300", "GOTO 44", "GOTO 300-256",
-    # GOTO hint (mcbasic v1.4 remembers the last GOTO target): repeats, nearer and
-    # farther targets, and edits / NEW after a GOTO must not leave a stale hint
+]
+
+# hint: GOTO hint (mcbasic v1.4 remembers the last GOTO target): repeats, nearer and
+# farther targets, and edits / NEW after a GOTO must not leave a stale hint. A
+# separate set because the Verilator testbench takes at most 1024 input bytes.
+HINT = [
     "NEW", "10 PRINT 1", "20 PRINT 2", "30 PRINT 3", "40 PRINT 4",
     "GOTO 30", "GOTO 30", "GOTO 40", "GOTO 20", "GOTO 40", "GOTO 10", "GOTO 25", "GOTO 41",
     "GOTO 30", "50 PRINT 5", "GOTO 50", "GOTO 30", "50 PRINT 55555", "GOTO 50", "50", "GOTO 50",
@@ -111,7 +116,6 @@ PROG = [
     "NEW", "10 PRINT 1", "20 PRINT 2", "30 PRINT 3", "40 PRINT 4", "GOTO 40",
     "40", "30", "20", "25 PRINT 123456789012345", "GOTO 25", "GOTO 10",   # hint inside a new line
 ]
-
 # oom: the store is preloaded (by the testbench, +ram=) with 42 lines filling
 # $0100-$07EF exactly (PE = $07F0, 16 bytes free; a line takes len + 4 bytes).
 # Line 6 is sized so that the line after it starts at $01F0, whose low byte
@@ -226,7 +230,7 @@ ASK = [
 ]
 STACK_LIMIT = 154      # lowest address the stack may reach
 SENT_LO = 154          # sentinel band 154..249 = the stack (125-148 return slots, 149 scratch, 150-153 GOTO hint)
-SETS = {"imm": IMM, "prog": PROG, "oom": OOM, "show": SHOW, "arith": ARITH, "ask": ASK, "paren": PAREN,
+SETS = {"imm": IMM, "prog": PROG, "hint": HINT, "oom": OOM, "show": SHOW, "arith": ARITH, "ask": ASK, "paren": PAREN,
         "stress": STRESS}
 PRELOADS = {"oom": OOM_PRELOAD, "show": _load_showcase()}
 

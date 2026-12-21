@@ -133,6 +133,17 @@ and the 8bitworkshop checks compare with).
 is 208 bytes against 396, -188 B, ROM 20,149 B. See `speed_report.md` step 6 and
 `instructions.md` v1.8.)
 
+(v1.4, speed pass 4: the ROM grows to 23,059 B, +2,910 B (+14.4%) over v1.3 and
++4,068 B over v1.1, 9,709 B of the 32 KB free. Where the bytes went: division
++530, `skipeol`/`incip`/`skipsp` +81, line length byte and the scan loop +1,119,
+`pnum` and the atom tests +713, GOTO hint +467 (see `speed_report.md`). Each
+inlined `call` costs about 22-100 B more than the 51-byte call site and saves
+103 instructions per use; the page-0 cells 150-153 (the last free ones) now hold
+the GOTO hint, and a stored line takes one more byte.) Candidate size savings if
+the room is needed: the inline `incip` copies share one 149-byte shape (the
+carry branch is 65 bytes of it), `dsp_top` and `dsp_let` classify the first
+letter twice.
+
 Not done: sharing the `pr_str` loop with `LIST` (a terminator cell instead of
 the fixed `"`) measured -74 B and passed all tests, but was left out as a
 marginal gain.

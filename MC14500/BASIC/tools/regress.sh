@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# regress.sh -- v1.12
+# regress.sh -- v1.13
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the
 #   transmitted bytes (+hex mode) with the expected hex. Prints PASS/FAIL
@@ -13,6 +13,8 @@
 # Clobbers: build products next to each test source.
 #
 # History:
+#   v1.13 -- 27 tests: added interp_hint (set hint: the GOTO hint of mcbasic v1.4,
+#           interp_test.py v1.11). The old version is in archive/regress_v1.12.sh.
 #   v1.12 -- 26 tests: added rset_test (the assembler's rset directive on the
 #           hardware model: 256-cell page dump against rset_test.expect) and
 #           rset_errors (tools/rsetcheck.py: bad rset lines, determinism, size).
@@ -91,6 +93,7 @@ mkdir -p "$MC14500_ROOT/ASM/interp/gen"
 "$PY" "$MC14500_ROOT/ASM/interp/interp_test.py" show ram > "$OUT/show.hex"
 interp interp_transcript imm interp/mcbasic.asm 3000000
 interp interp_prog prog interp/mcbasic.asm 3000000
+interp interp_hint hint interp/mcbasic.asm 3000000
 interp interp_arith arith interp/mcbasic.asm 3000000
 interp interp_paren paren interp/mcbasic.asm 3000000
 interp interp_ask ask interp/mcbasic.asm 3000000

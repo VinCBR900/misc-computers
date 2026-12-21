@@ -1,5 +1,5 @@
 ; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-; mcbasic.asm -- v1.3
+; mcbasic.asm -- v1.4
 ; MC14500 Tiny BASIC. Assemble from the ASM directory:
 ;     mono asm.exe interp/mcbasic.asm
 ;
@@ -7,7 +7,7 @@
 ; https://github.com/VinCBR900/65c02-Tiny-BASIC
 ; 
 ; Usage: serial terminal on the UART (UART_rx = I/O 10). After reset it prints
-; the banner "MC14500 pBASIC V1.3" and then the prompt "> ".
+; the banner "MC14500 pBASIC V1.4" and then the prompt "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
 ; the program (see below); any other line is executed at once. Statements are
@@ -39,7 +39,10 @@
 ; An expression stops at its first error.
 ;
 ; Program store: pages 1-7 of RAM ($0100-$07FF, 1,792 bytes), lines stored as
-; typed: <number lo> <number hi> <text with leading spaces removed> <CR>.
+; typed: <number lo> <number hi> <L> <text with leading spaces removed> <CR>, where
+; L = text length + 2 is the distance from the L byte to the next line's header
+; (v1.4: GOTO hops from line to line instead of scanning every character; a line
+; costs its text + 4 bytes).
 ; Typing "<number>" alone deletes that line. A typed line is accepted only if
 ; its number is greater than every stored number (appended) or equal to the
 ; LAST stored number (replaced); anything else gives !5 (as in pBASIC, so no
@@ -56,9 +59,11 @@
 ;     line, retype from it onwards or NEW. A full store gives !3 and the
 ;     line being entered is lost (a replaced last line is deleted).
 ;   - GOTO needs a line number (any expression) that exists exactly (!1);
-;     it searches from the first line each time, so a jump deep into a
-;     program is slow (measured about 24,000 clocks per stored line passed,
-;     against about 170,000 for a simple statement). No GOSUB/FOR.
+;     it searches from the first line, hopping from line to line by the L byte
+;     (about 3,900 clocks per stored line passed, against about 25,600 for
+;     N=N+1), but starts at the previous GOTO's target when the new
+;     one is not lower, so a loop's back-edge is found at once; NEW, any edit
+;     and reset forget that target. No GOSUB/FOR.
 ;     A running program cannot be interrupted (reset).
 ;   - ASK is the INPUT statement (the word INPUT would run IF). It prints no
 ;     prompt; the line typed (at most 40 characters) is echoed and read as an
@@ -81,7 +86,7 @@
 ; Page-0 map (approved): 0-7 T0-T3 scratch words (lo,hi); 8-9 IP; 10-11 PE
 ; (program end); 12-13 LP (saved pointer); 14-30 misc scratch (30 = PDEP,
 ; parenthesis depth); 32-83 VARS A-Z;
-; 84-124 IBUF; 125-148 return slots; 149 PTMP; 150-153 free; 154-249 stack (parenthesis
+; 84-124 IBUF; 125-148 return slots; 149 PTMP; 150-153 GOTO hint; 154-249 stack (parenthesis
 ; frames only: 10 bytes a level, 5 levels); 250 SPADDR; 252-255 call slots.
 ;
 ; Return slots (v1.2): `call` leaves the return address in RAM[255:254], which the
@@ -97,7 +102,7 @@
 ; into a routine that ends with a plain `return` (the address is not in
 ; 254/255); (3) every call site uses `calls` (a plain `call` would return
 ; through stale cells); (4) a new routine that calls another gets a slot pair
-; (150-153 are free). The routines are listed in the history entry v1.2. A
+; (no cells are free now: 150-153 hold the GOTO hint). The routines are listed in the history entry v1.2. A
 ; routine that calls nothing is a plain leaf (call/return). There is no
 ; `enter`/`leave` use left (push_ret and leave_ret are gone).
 ;
@@ -179,6 +184,37 @@
 ;           cells; text at IBUF (84..103), IP = IBUF, found cheapest of the start
 ;           addresses 84..105. -188 bytes, 20,149 in all; no other change. The
 ;           banner says V1.3 so that a ROM that differs from v1.2 can be told apart.
+;   v1.4 -- speed pass 4 (ROM 20,149 -> 23,059 bytes, +2,910; the loop benchmark runs
+;           43% fewer clocks, the Mandelbrot point 54% fewer, a loop placed after 20
+;           lines 72% fewer; output identical, tools/regress.sh 26/26). The Verilog
+;           is unchanged. Banner V1.4.
+;           1. Division: common factors of two of divisor and dividend are stripped
+;              (x/64 needs no loop), the dividend is normalised (leading zeros are
+;              skipped), then the unchanged restoring loop runs on what is left
+;              (-15% on the Mandelbrot point, +530 bytes).
+;           2. skipeol fetches without storing CHAR; incip, skipsp and skipeol touch
+;              IP's high byte only when the low byte wraps; skipsp inlines its fetch
+;              and incip (-12%, +80 bytes).
+;           3. Stored lines are [number lo, number hi, L, text, CR] with L = text
+;              length + 2: findline hops from line to line (about 960 instructions a
+;              line instead of 4,000; fetch, incip, ipispe and sub16 are inlined, the
+;              compare is wanted - stored - 1 so that the common "stored is lower"
+;              case needs no zero test). The editor computes and stores L (header
+;              written by a loop), LIST skips it, the run loop skips the 3-byte
+;              header with an inline IP+3. interp_test.py v1.11 models the format
+;              (a line costs len + 4 bytes; oom set re-derived).
+;           4. GOTO hint: the line number and header address of the last GOTO target
+;              (page 0 cells 150-153: the last free cells) are where findline starts
+;              when the wanted line is not lower, so a loop's back-edge costs no scan;
+;              start, NEW and any edit clear it (HPHI = 0). A loop placed after 20
+;              lines runs 35% faster for it, the Mandelbrot point 5% (+467 bytes).
+;           5. pnum takes the first digit from DIGIT (the callers have just tested
+;              it), inlines fetch, isdigit, the shifts and incip and adds a digit with
+;              an 8-bit add (shl16 is gone). atom0 no longer calls skipsp (atom does,
+;              also after a unary minus) and inlines isdigit and isletter; getrhs and
+;              the variable load inline incip. Together -45% on the Mandelbrot point
+;              for +1,400 bytes: each call/return pair costs 103 instructions, and
+;              the parser makes about 2,000 of them.
 
 T0LO equ 0
 T0HI equ 1
@@ -282,7 +318,7 @@ cv_lp:
 ; return through stale cells). IBUF is free until getline fills it. rset needs
 ; IEN = OEN = 1 (after `setup`), writes the current page (0) and clobbers RR, mar
 ; and dob. Keep the text in step with the version in the header.
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.3\r"
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.4\r"
 	calls pr_str,DSPH,DSPL
 
 ; main -- the read-eval loop; falls through the editor, run loop and error
@@ -544,7 +580,14 @@ at_nd:
 	loda
 	cpy dia
 	str T0HI
-	call incip           ; consume the variable letter
+	loda IPLO            ; incip, inlined: consume the variable letter
+	inc_nz dia
+	str
+	jnc at_vi
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+at_vi:
 	jmp atom0_ret
 at_bad:
 	ldmi ERR,0x30
@@ -1673,7 +1716,14 @@ dv_q:
 ; Outputs: T1 = left, T0 = right, IP past the right atom
 ; Clobbers: everything atom clobbers, plus RAM[T1LO/HI, T2LO/HI]
 getrhs:
-	call incip
+	loda IPLO            ; incip, inlined
+	inc_nz dia
+	str
+	jnc gr_ni
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+gr_ni:
 	cpw T0LO,T0HI,T2LO,T2HI
 	calls atom,ATH,ATL
 	cpw T2LO,T2HI,T1LO,T1HI

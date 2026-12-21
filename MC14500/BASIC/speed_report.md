@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Speed passes -- interpreter v1.2 and v1.3
+# Speed passes -- interpreter v1.2, v1.3 and v1.4
 
 Goal: fewer executed instructions (4 clocks each) without touching the Verilog.
 Measured on the demo build with the `BASIC/optimisation/` programs; clocks are
@@ -22,6 +22,23 @@ runs (64M and 92M clocks) and produces identical output.
 | **v1.2 total vs v1.1** | **-41.0%** | **-46.9%** | **+1,346 B (+7.1%)** |
 | 6. v1.3: banner staged by `rset` (size only; 752 clocks once per reset) | 3,336,592 (-0.0%) | 21,730,452 (-0.0%) | 20,149 B (-188) |
 | **v1.3 total vs v1.1** | **-41.0%** | **-46.9%** | **+1,158 B (+6.1%)** |
+| 7. division strips powers of two and skips leading zeros | 3,336,592 | 18.4M (-15.3%) | +530 B |
+| 8. `skipeol` / `incip` / `skipsp` touch IP's high byte only on carry (step 7 and 8 together, pass 4a) | 2,987,880 (-10.5%) | 16,178,760 (-25.5%) | 20,760 B (+611) |
+| 9. line length byte; `findline`, editor, run loop, `pnum` inlined (pass 4b) | 2,334,604 (-21.9%) | 12,400,588 (-23.4%) | 22,088 B (+1,328) |
+| 10. `atom0` without its own `skipsp`, `isdigit` / `isletter` inline | 2,181,164 (-6.6%) | 11,541,104 (-6.9%) | 22,277 B (+189) |
+| 11. `pnum` takes the first digit from `DIGIT` | 1,942,364 (-10.9%) | 10,713,264 (-7.2%) | 22,434 B (+157) |
+| 12. GOTO hint | 1,928,620 (-0.7%) | 10,209,928 (-4.7%) | 22,901 B (+467) |
+| 13. `incip` inline in `getrhs` and the variable load | 1,895,652 (-1.7%) | 9,957,100 (-2.5%) | 23,059 B (+158) |
+| **v1.4 total vs v1.3** | **-43.2%** | **-54.2%** | **+2,910 B (+14.4%)** |
+| **v1.4 total vs v1.1** | **-66.5%** | **-75.7%** | **+4,068 B (+21.4%)** |
+
+Row 7 is a step inside row 8 (measured alone; its loop clocks are not
+separable). `loop_after_20_lines.bas` (the same loop behind 20 other lines, the
+case a GOTO cache is for) takes 9,060,604 clocks on v1.3 and 2,566,828 on v1.4
+(-71.7%). The v1.4 rows were measured on the C simulator with the demo build; the
+RAM image of the program is built in the stored line format of the ROM under test
+(v1.4 adds a length byte per line, so v1.3 runs use an image from `interp_test.py`
+v1.10). Output is identical to v1.3 on all three programs.
 
 `loop_baseline.bas` is 20 x `N=N+1` with `IF N<20 GOTO 20`; `mandel_1point.bas`
 is one non-escaping Mandelbrot point. Every transcript matches the Python
@@ -131,39 +148,142 @@ output for every source that does not use `rset` is byte-identical to v1.0's
 `test_pgms/rset_test.asm` (all 256 cells of RAM page 1 compared after nine rset
 lines; a mutated assembler fails it) and `tools/rsetcheck.py`.
 
+## v1.4: speed pass 4
+
+Profile after step 8 (the 4.6M instructions of the Mandelbrot point, share of
+executed instructions; `getline`'s fixed serial wait is another 12%): `ret_common`
+8.8% (7,779 leaf returns of 52 instructions each; with the 51 of every `call`
+the call/return pair costs 103 instructions, about 20% of the run), `skipeol`
+8.7%, `add16` 7.6%, `skipsp` 7.5%, `pnum` 5.8%, and `findline` 14.7% (19 calls,
+35,493 instructions each: every GOTO rescanned from line 1, about 4,000
+instructions per stored line). The steps below went after those, each measured
+against the ROM before it (the benchmark output must stay identical).
+
+### 7. Division (+530 B, -15.3% on the Mandelbrot point)
+
+Before the restoring loop, common factors of two are stripped from divisor and
+dividend (`dv_st`: `x/64` then needs no loop at all), and the dividend is
+normalised: `dv_nrm` shifts it left while its top bit is 0 and counts the loop
+down from 16 (`MDCNT`), so small dividends run few iterations. The loop itself
+is unchanged. Instructions for `a/b`: /64 15.1k -> 4.6k, /10 15.5k -> 14.2k, /1
+3.5k. `arithcheck.py` v1.1 covers `/` (2,023 pairs plus extra divisors).
+
+### 8. `skipeol`, `incip`, `skipsp` (+81 B, about -12%)
+
+`skipeol` fetches without storing `CHAR` (-18 B, -1.9%); `incip` (and the
+copies of it) stores the high byte only when the low byte wraps and then uses
+the plain `inc_nz` since the carry is known; `skipsp` inlines its fetch and
+`incip` (+99 B, -10.4% together with the first).
+
+### 9. Line length byte, inlined scan (+1,119 B)
+
+Lines are stored `[number lo, number hi, L, text, CR]` with `L` = text length
++ 2. `findline` reads the number, compares, and adds `L` to hop to the next
+header (about 960 instructions a line, was about 4,000; fetch, incip, ipispe
+and sub16 inlined: the call version of the same loop was 1,670 a line). The
+compare computes wanted - stored - 1 with the borrow in, so the common
+"stored is lower" case needs no zero test; the equal / greater decision is
+made once, when the line is found. The editor computes `L` from `IDX` and
+`BODY` and writes the three header cells with a loop; `LIST` skips `L`; the run
+loop skips the 3-byte header with an inline `IP+3` (cheaper than the two
+`incip` calls it replaces). Cost: one more byte per stored line (a line is text
++ 4 bytes) and, in `interp_test.py` v1.11, a model change. Measured in steps:
+
+| step | loop | Mandelbrot | ROM |
+|---|---|---|---|
+| line length byte, calls to fetch / incip / ipispe / sub16 | 2,970,892 | 15,079,968 | 21,719 B |
+| scan loop inlined | 2,868,140 | 14,476,976 | 22,023 B |
+| borrow-in compare, inline run-loop skip, editor header loop | 2,789,056 | 14,177,276 | 21,900 B |
+
+### 10. Parsing: `pnum`, `atom0`, `getrhs` (+713 B in all; 209 of them are in row 9)
+
+`pnum` was about 1,500 instructions a digit (fetch call, isdigit call, three
+`shl16` calls, `cpw`, two `add16` calls, `incip` call). Now: the digit is added
+with an 8-bit add (+130 B, -3.3%), the three shifts are inline (+27 B, -4.1%),
+fetch / isdigit / incip are inline (+52 B, `shl16` deleted: -5.7%), and the first
+digit is taken straight from `DIGIT`, which both callers have just computed
+(`pnum` is only entered on a digit: +157 B, -7.2% - every number saves one full
+multiply-by-ten). `atom0` called `skipsp` again although `atom` had just done
+it (the redundant call is gone; `atom` now also skips after a unary minus) and
+inlines the digit and letter tests (+189 B, -6.9%); `getrhs` and the variable
+load inline `incip` (+158 B, -2.5%). The profile had `skipsp` called three times
+per atom (`atom`, `atom0`, the operator test in `expr`).
+
+### 11. GOTO hint (+467 B)
+
+Page-0 cells 150-153 (the last free ones): the line number and header address of
+the last GOTO target. `findline` starts there when the wanted line is not lower
+(`sub16` against the hint number), else from the first line; GOTO sets the hint,
+reset, `NEW` and every edit clear it (`HPHI = 0`: none). A loop's back-edge is
+found without a scan: `loop_after_20_lines` -35% (3,995,140 -> 2,616,276 clocks
+on the build without it), the Mandelbrot point -4.7% (14 of its 19 GOTOs are the
+inner loop's back-edge to the same line). A GOTO to a line lower than the last
+target rescans from line 1 (a program that alternates between two loops has
+only the inner one helped). `optimisation/goto_hint.patch`
+(the v1.0 prototype in cells 125-129) is superseded.
+
+The hint tests are their own set (`interp_test.py hint`, `regress.sh` v1.13): the
+Verilator testbench accepts at most 1,024 input bytes and `prog` is at 1,015.
+Mutation checks: removing the clear in the editor or in `NEW` fails
+`interp_hint`.
+
 ## Verification
 
-On the v1.3 ROM (20,149 bytes): regress 26/26 on Verilator and on the C
-simulator; `marlint.py` 86 uses / 0 problems; `arithcheck.py` 0 mismatches for
-`*`, `+` and `-` (1,225 pairs each); expression fuzz against the v1.0 reference
-ROM (4 seeds of 800 random expressions, nested parentheses beyond 5 deep,
-unbalanced parentheses, bad atoms): 0 differing batches; `fuzz_interp.py` (differential,
-gate-level, 40 random typed sessions against the v1.0 reference): all identical
-apart from the banner; 8bitworkshop `check.py` prog / arith / paren: TX and
-screen match; `sync.sh check` clean. (Run the fuzz on a copy of the ROM
-text: re-assembling `mcbasic.asm` while it runs gives a false difference.)
+On the v1.4 ROM (23,059 bytes): regress 27/27 on Verilator and on the C
+simulator (the Verilator run needs `interp_hint` as its own set: the testbench
+takes at most 1,024 input bytes); `marlint.py` 130 uses / 0 problems;
+`arithcheck.py` 0 mismatches for `*`, `+`, `-` (1,225 pairs each) and `/` (2,023
+pairs); expression fuzz against the v1.0 reference ROM (8 seeds, 4,000 random
+expressions incl. nested parentheses beyond 5 deep, unbalanced parentheses and
+bad atoms): 0 differing batches; `fuzz_interp.py` (differential, gate-level,
+40 random typed sessions with edits, deletes, RUN, LIST, GOTO, IF, NEW and ASK
+against the v1.0 reference): all identical apart from the banner; 8bitworkshop
+`check.py` prog / arith / paren / hint and `check_show.py pbasic`: TX and screen
+match; `sync.sh check` and `copyright.py --check` clean. Mutation checks: no
+hint reset in the editor, or none in `NEW`, fails `interp_hint`. The
+whole pBASIC showcase up to and including one Mandelbrot row (32 points,
+`pbasic_showcase_1row.bas`) prints the same bytes on v1.3 and v1.4 and takes
+1,062,994,100 clocks on v1.3 and 258,095,140 on v1.4 (-75.7%). (Run the fuzz on
+a copy of the ROM text: re-assembling `mcbasic.asm` while it runs gives a false
+difference.)
 
 ## What is left
 
-Profile of v1.2 after step 4 (share of executed instructions; first 1.1M
-instructions of the loop benchmark and first 5M of the Mandelbrot point; step 5
-removes the first row):
+Profile of v1.4 (share of the instructions executed between the first and the
+last program line of the Mandelbrot point, 2,459,147 of them; the serial wait
+of `getline` is not in it):
 
-| routine | loop | Mandelbrot |
-|---|---|---|
-| `leave_ret` + `push_ret` (software stack, expr1/atom/atom0/getrhs) | 17.6% | 18.8% |
-| `fetch` + `incip` | 18.4% | 14.1% |
-| `expr` (operator tests) | 3.6% | 14.6% |
-| `sub16` | 1.7% | 8.5% |
-| `skipeol` | 2.2% | 7.8% |
-| `add16` | 6.3% | 5.9% |
-| `getline` | 12.0% | - |
+| routine | share |
+|---|---|
+| `expr` (operator tests, `*` and `/` loops) | 19.3% |
+| `atom0` | 11.2% |
+| `skipsp` | 10.4% |
+| `pnum` | 8.5% |
+| `add16` | 6.5% |
+| `dispatch` | 5.9% |
+| `ret_common` (leaf returns) | 4.6% |
+| `atom` / `getrhs` | 4.5% / 4.3% |
+| `skipeol` | 3.7% |
+| `isletter` | 3.6% |
+| `findline` | 3.2% |
+| `par_save` + `par_rest` | 5.6% |
 
 Candidates, estimates and not built:
 
-- Merge `atom` into `atom0` (needs a negate flag saved at the `(`): one slot
-  pair and about 100 instructions per atom less.
-- Fuse `incip` + `fetch` pairs rather than inlining `fetch` (+1.8 KB).
-- Test the operator characters in order of frequency in `expr`.
-- GOTO line cache (`optimisation/goto_hint.patch` needs refreshing for v1.2,
-  +570 B).
+- `skipsp` is still called twice per atom (`atom`, and the operator test in
+  `expr`) and costs about 200 instructions even when there is no space:
+  peeking at the character inline and calling only on a space would save
+  about 100 instructions per call for about 90 bytes a site.
+- `dispatch`: the statement start fetches, tests the second character with
+  `isletter` and, for an assignment, tests the first one again in `dsp_let`
+  (about 1,900 instructions a statement).
+- Test the operator characters in `expr` in order of frequency; merge `atom`
+  into `atom0` (needs a negate flag saved at the `(`).
+- Division loop: inline the subtract (+250 B, about 170 instructions an
+  iteration, only for divisors that are not powers of two).
+- A second GOTO hint entry (nested loops alternate between two targets), or a
+  hint that is also used by `IF ... GOTO` forward jumps from the current line.
+- `par_save` / `par_rest` (10 bytes a level through the software stack) run at
+  every `(`.
+- Size: the inline `incip` copy is 149 bytes, 65 of them the rarely taken carry
+  branch; a shared tail would save about 14 bytes a site.
