@@ -12,7 +12,7 @@
   No source changed.
 
 **Scope**: this document explains *how* `mcbasic.asm` works and *why* it is
-built the way it is -- the 1-bit CPU underneath, the private macro assembler
+built the way it is -- the 1-bit CPU underneath, the proprietary macro assembler
 on top of it, and the conventions the interpreter itself layers on top of
 that (return-address slots, paging, the program store). It is a companion to
 `instructions.md` (the macro/ISA reference), not a replacement: this document
@@ -25,7 +25,7 @@ order helps, but treat the source as ground truth over this document.
 
 ## 1. Two layers, one program
 
-Everything in `mcbasic.asm` is written in a private **macro assembly
+Everything in `mcbasic.asm` is written in a **macro assembly
 language**, never in raw MC14500 opcodes. A source line is one of:
 
 - a label (`name:`) or a symbol (`name equ value`);
@@ -297,7 +297,7 @@ letter (`sw_lp`); if the second character is *not* a letter, the line is
 read instead as an implicit assignment to the variable named by the first
 character -- there is no `LET`. This is why `REM`, `RESET` and `RUN` are all
 indistinguishable to the interpreter (all start `R`), why `NOP` runs `NEW`,
-and why a keyword can be typed in full, abbreviated to one letter, or
+and why a keyword can be typed in full, abbreviated to two letters, or
 anywhere in between, with identical effect. `IF` is a special case within
 `dispatch`: a true condition loops back to `dsp_top` for its statement
 instead of recursing, so nested `IF`s cost no extra call.
