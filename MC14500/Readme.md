@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC on the 8bitworkshop Verilog simulator
+# MC14500 Tiny BASIC
 
 The gate-level MC14500 computer from `MC14500/VerilogImpl` (74xx logic, one
 MC14500 ICU, 2 KB 6116 RAM) running the MC14500 Tiny BASIC interpreter
