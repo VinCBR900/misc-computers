@@ -1,5 +1,5 @@
 ; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-; mcbasic.asm -- v1.3
+; mcbasic.asm -- v1.4
 ; MC14500 Tiny BASIC. Assemble from the ASM directory:
 ;     mono asm.exe interp/mcbasic.asm
 ;
@@ -7,7 +7,7 @@
 ; https://github.com/VinCBR900/65c02-Tiny-BASIC
 ; 
 ; Usage: serial terminal on the UART (UART_rx = I/O 10). After reset it prints
-; the banner "MC14500 pBASIC V1.3" and then the prompt "> ".
+; the banner "MC14500 pBASIC V1.4" and then the prompt "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
 ; the program (see below); any other line is executed at once. Statements are
@@ -39,7 +39,10 @@
 ; An expression stops at its first error.
 ;
 ; Program store: pages 1-7 of RAM ($0100-$07FF, 1,792 bytes), lines stored as
-; typed: <number lo> <number hi> <text with leading spaces removed> <CR>.
+; typed: <number lo> <number hi> <L> <text with leading spaces removed> <CR>, where
+; L = text length + 2 is the distance from the L byte to the next line's header
+; (v1.4: GOTO hops from line to line instead of scanning every character; a line
+; costs its text + 4 bytes).
 ; Typing "<number>" alone deletes that line. A typed line is accepted only if
 ; its number is greater than every stored number (appended) or equal to the
 ; LAST stored number (replaced); anything else gives !5 (as in pBASIC, so no
@@ -56,9 +59,11 @@
 ;     line, retype from it onwards or NEW. A full store gives !3 and the
 ;     line being entered is lost (a replaced last line is deleted).
 ;   - GOTO needs a line number (any expression) that exists exactly (!1);
-;     it searches from the first line each time, so a jump deep into a
-;     program is slow (measured about 24,000 clocks per stored line passed,
-;     against about 170,000 for a simple statement). No GOSUB/FOR.
+;     it searches from the first line, hopping from line to line by the L byte
+;     (about 3,900 clocks per stored line passed, against about 25,600 for
+;     N=N+1), but starts at the previous GOTO's target when the new
+;     one is not lower, so a loop's back-edge is found at once; NEW, any edit
+;     and reset forget that target. No GOSUB/FOR.
 ;     A running program cannot be interrupted (reset).
 ;   - ASK is the INPUT statement (the word INPUT would run IF). It prints no
 ;     prompt; the line typed (at most 40 characters) is echoed and read as an
@@ -81,7 +86,7 @@
 ; Page-0 map (approved): 0-7 T0-T3 scratch words (lo,hi); 8-9 IP; 10-11 PE
 ; (program end); 12-13 LP (saved pointer); 14-30 misc scratch (30 = PDEP,
 ; parenthesis depth); 32-83 VARS A-Z;
-; 84-124 IBUF; 125-148 return slots; 149 PTMP; 150-153 free; 154-249 stack (parenthesis
+; 84-124 IBUF; 125-148 return slots; 149 PTMP; 150-153 GOTO hint; 154-249 stack (parenthesis
 ; frames only: 10 bytes a level, 5 levels); 250 SPADDR; 252-255 call slots.
 ;
 ; Return slots (v1.2): `call` leaves the return address in RAM[255:254], which the
@@ -97,7 +102,7 @@
 ; into a routine that ends with a plain `return` (the address is not in
 ; 254/255); (3) every call site uses `calls` (a plain `call` would return
 ; through stale cells); (4) a new routine that calls another gets a slot pair
-; (150-153 are free). The routines are listed in the history entry v1.2. A
+; (no cells are free now: 150-153 hold the GOTO hint). The routines are listed in the history entry v1.2. A
 ; routine that calls nothing is a plain leaf (call/return). There is no
 ; `enter`/`leave` use left (push_ret and leave_ret are gone).
 ;
@@ -179,6 +184,37 @@
 ;           cells; text at IBUF (84..103), IP = IBUF, found cheapest of the start
 ;           addresses 84..105. -188 bytes, 20,149 in all; no other change. The
 ;           banner says V1.3 so that a ROM that differs from v1.2 can be told apart.
+;   v1.4 -- speed pass 4 (ROM 20,149 -> 23,059 bytes, +2,910; the loop benchmark runs
+;           43% fewer clocks, the Mandelbrot point 54% fewer, a loop placed after 20
+;           lines 72% fewer; output identical, tools/regress.sh 26/26). The Verilog
+;           is unchanged. Banner V1.4.
+;           1. Division: common factors of two of divisor and dividend are stripped
+;              (x/64 needs no loop), the dividend is normalised (leading zeros are
+;              skipped), then the unchanged restoring loop runs on what is left
+;              (-15% on the Mandelbrot point, +530 bytes).
+;           2. skipeol fetches without storing CHAR; incip, skipsp and skipeol touch
+;              IP's high byte only when the low byte wraps; skipsp inlines its fetch
+;              and incip (-12%, +80 bytes).
+;           3. Stored lines are [number lo, number hi, L, text, CR] with L = text
+;              length + 2: findline hops from line to line (about 960 instructions a
+;              line instead of 4,000; fetch, incip, ipispe and sub16 are inlined, the
+;              compare is wanted - stored - 1 so that the common "stored is lower"
+;              case needs no zero test). The editor computes and stores L (header
+;              written by a loop), LIST skips it, the run loop skips the 3-byte
+;              header with an inline IP+3. interp_test.py v1.11 models the format
+;              (a line costs len + 4 bytes; oom set re-derived).
+;           4. GOTO hint: the line number and header address of the last GOTO target
+;              (page 0 cells 150-153: the last free cells) are where findline starts
+;              when the wanted line is not lower, so a loop's back-edge costs no scan;
+;              start, NEW and any edit clear it (HPHI = 0). A loop placed after 20
+;              lines runs 35% faster for it, the Mandelbrot point 5% (+467 bytes).
+;           5. pnum takes the first digit from DIGIT (the callers have just tested
+;              it), inlines fetch, isdigit, the shifts and incip and adds a digit with
+;              an 8-bit add (shl16 is gone). atom0 no longer calls skipsp (atom does,
+;              also after a unary minus) and inlines isdigit and isletter; getrhs and
+;              the variable load inline incip. Together -45% on the Mandelbrot point
+;              for +1,400 bytes: each call/return pair costs 103 instructions, and
+;              the parser makes about 2,000 of them.
 
 T0LO equ 0
 T0HI equ 1
@@ -242,12 +278,19 @@ ATL equ 146
 A0H equ 147
 A0L equ 148
 PTMP equ 149          ; par_save/par_rest scratch pointer
+; GOTO hint (v1.4): the line number and header address of the last GOTO target, so a
+; loop's back-edge need not scan the program from the top (HPHI = 0: no hint)
+HNLO equ 150
+HNHI equ 151
+HPLO equ 152
+HPHI equ 153
 
 start:
 	setup
 	page 0
 	ldmi SPADDR,250
 	ldmi ERR,0
+	ldmi HPHI,0          ; no GOTO hint
 	ldmi VAROFF,VARS     ; clear the variables: zero RAM[VARS..VAREND-1]
 cv_lp:
 	loda VAROFF
@@ -275,7 +318,7 @@ cv_lp:
 ; return through stale cells). IBUF is free until getline fills it. rset needs
 ; IEN = OEN = 1 (after `setup`), writes the current page (0) and clobbers RR, mar
 ; and dob. Keep the text in step with the version in the header.
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.3\r"
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.4\r"
 	calls pr_str,DSPH,DSPL
 
 ; main -- the read-eval loop; falls through the editor, run loop and error
@@ -297,8 +340,14 @@ main:
 rl_top:                  ; run loop (GOTO/RUN/END/NEW at the prompt: IP is set)
 	call ipispe
 	jc m_chk             ; end of the program
-	call incip
-	call incip           ; skip the line-number header
+	loda IPLO            ; IP + 3: skip the 3-byte header (number, L)
+	adi_nz dia,3
+	str
+	jnc rl_hd
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+rl_hd:
 	ldmi JUMP,0
 	calls dispatch,DSPH,DSPL
 	loda ERR
@@ -332,27 +381,40 @@ m_edit:
 	cpw IPLO,IPHI,LPLO,LPHI   ; equal: legal only for the LAST line
 	call incip
 	call incip
+	call incip
 	call skipeol
 	call ipispe
 	jnc ed_e5            ; not the last line
 	cpw LPLO,LPHI,IPLO,IPHI   ; IP = start of the last line
 ed_wr:
+	ldmi HPHI,0          ; the program changes: no GOTO hint
 	cpw IPLO,IPHI,PELO,PEHI   ; PE = start of the new line (old last line gone)
 	loda BODY
 	ldr mar,dia
 	loda
 	eqli dia,0x0D
 	jz m_chk             ; empty text: deleted
-	loda T1LO
+	loda IDX             ; L = text length + 2 = (IBUF + IDX) - BODY + 2 (IBUF = 84)
+	adi_nz dia,86           ; IBUF + 2
+	tfr dia,TMP
+	lodb BODY
+	sub_nz
+	str T2LO
+	ldmi TMP,T1LO        ; store the header: cells T1LO, T1HI, T2LO = number lo, hi, L
+ed_hd:
+	loda TMP
+	ldr mar,dia
+	loda
 	cpy dia
 	str CHAR
 	call put
 	jz m_chk             ; store full (ERR '3')
-	loda T1HI
-	cpy dia
-	str CHAR
-	call put
-	jz m_chk
+	loda TMP
+	inc_nz dia
+	str
+	loda
+	eqli dia,5           ; T2LO + 1
+	jnz ed_hd
 ed_cp:
 	loda BODY
 	ldr mar,dia
@@ -482,20 +544,32 @@ isletter:
 
 ; atom0 -- slot routine (A0). Decimal number (pnum), variable A..Z or '(' expr ')'.
 ; Anything else: ERR = '0', T0 = 0, IP not advanced.
-; Inputs: IP   Outputs: T0 = value, IP advanced, ERR
-; Clobbers: everything pnum/isletter/incip/expr1 clobber
+; Inputs: IP, RAM[CHAR] = the character at IP (atom has skipped the spaces)
+; Outputs: T0 = value, IP advanced, ERR
+; Clobbers: everything pnum/incip/expr1 clobber, DIGIT, VAROFF (isdigit and isletter
+;           are inlined)
 atom0:
-	calls skipsp,SKSPH,SKSPL
-	loda CHAR
+	loda CHAR            ; the caller (atom) has skipped the spaces
 	eqli dia,0x28        ; '('
 	jz at_par
-	call isdigit
+	loda
+	xri_nz dia,0x30      ; isdigit, inlined
+	tfr dia,DIGIT
+	sui_nz dia,10
 	jc at_nd             ; cf = 1: not a digit
 	calls pnum,PNUMH,PNUML
 	jmp atom0_ret
 at_nd:
-	call isletter        ; cf = 0: letter, VAROFF = the variable's address
-	jc at_bad
+	loda CHAR            ; isletter, inlined: VAROFF = VARS + 2*(CHAR-'A')
+	sui_nz dia,0x41
+	tfr dia,VAROFF
+	sui_nz dia,26
+	jc at_bad            ; cf = 1: not a letter
+	loda VAROFF
+	lsl_nz dia
+	tfr dia,VAROFF
+	adi_nz dia,VARS
+	str
 	loda VAROFF
 	ldr mar,dia
 	loda
@@ -506,7 +580,14 @@ at_nd:
 	loda
 	cpy dia
 	str T0HI
-	call incip           ; consume the variable letter
+	loda IPLO            ; incip, inlined: consume the variable letter
+	inc_nz dia
+	str
+	jnc at_vi
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+at_vi:
 	jmp atom0_ret
 at_bad:
 	ldmi ERR,0x30
@@ -930,6 +1011,8 @@ dsp_goto:
 	loda FLN
 	eqli dia,1
 	jnz go_e1
+	cpw T1LO,T1HI,HNLO,HNHI           ; hint = this line (T1 = its number)
+	cpw IPLO,IPHI,HPLO,HPHI
 	ldmi JUMP,1
 	jmp dispatch_ret
 go_e1:
@@ -940,6 +1023,7 @@ go_e1:
 ; RUN: IP = $0100, JUMP = 1.
 ; END: IP = PE, JUMP = 1 (the run loop sees the end).
 dsp_new:
+	ldmi HPHI,0          ; no GOTO hint
 	ldmi PELO,0
 	ldi dob,1
 	str PEHI
@@ -970,6 +1054,7 @@ sli_lp:
 	call fetch
 	str T0HI
 	call incip
+	call incip           ; skip the L byte
 	calls prt16,PR16H,PR16L           ; line number (clobbers T0-T3; LP is untouched)
 	ldmi IOCH,0x20
 	call putc
@@ -1029,14 +1114,102 @@ pt_full:
 	ldmi ERR,0x33
 	jmp ret_common
 
-; skipeol -- leaf. Advances IP just past the next CR (fetch and incip are
-; inlined, so the loop makes no calls).
+; skipeol -- leaf. Advances IP just past the next CR. The loop makes no calls and
+; does not store CHAR (the byte is only compared); IP is incremented before the
+; branch because the increment keeps zf, so each character costs one jump.
 ; Inputs:  RAM[IPLO], RAM[IPHI]
 ; Outputs: IP just past the CR; RAM[CHAR] = 0x0D
-; Clobbers: dr, dia, dib, dob, mar, cf, rr, RAM[CHAR, 254/255] (via call/return)
+; Clobbers: dr, dia, dib, dob, mar, cf, zf, rr, RAM[CHAR, 254/255] (via call/return)
 skipeol:
 se_lp:
 	loda IPHI            ; fetch
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda                 ; dia = the byte at IP
+	page 0
+	eqli dia,0x0D        ; zf = 1 iff CR (the increment keeps zf)
+	loda IPLO            ; incip
+	inc_nz dia
+	str
+	jnc se_nc
+	loda IPHI            ; carry into the high byte (1 time in 256)
+	inc_nz dia           ; (cf is 1 here)
+	str
+se_nc:
+	jnz se_lp
+	ldmi CHAR,0x0D
+	jmp ret_common
+
+; findline -- non-leaf (slot FNDL). Scans the stored program from $0100 for the
+; first line whose number is >= T0 (unsigned compare). A stored line is
+; [number lo, number hi, L, text..., CR] with L = (text length + 2) = the distance
+; from the L byte to the next line's header, so a line that is passed costs one
+; pass of the loop (no scan of its characters).
+; Inputs:  T0 = line number wanted, RAM[PE]
+; Outputs: IP = start of that line's header (or PE); RAM[FLN] = 0 no such
+;          line (IP = PE), 1 line number equal, 2 first line number greater;
+;          T1 = the wanted number (kept)
+; Clobbers: T0, CHAR, everything fetch/incip clobber
+findline:
+	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = wanted
+	loda HPHI
+	eqli dia,0
+	jz fl_top            ; no hint
+	cpw HNLO,HNHI,T0LO,T0HI
+	call sub16           ; T0 = wanted - hint number; cf = 1 iff wanted >= it
+	jnc fl_top
+	cpw HPLO,HPHI,IPLO,IPHI   ; start at the hinted line
+	jmp fl_lp
+fl_top:
+	ldmi IPLO,0
+	ldi dob,1
+	str IPHI
+fl_lp:
+	loda IPLO            ; IP == PE ? (ipispe inlined; the high bytes are only
+	lodb PELO            ; compared when the low bytes are equal)
+	xor
+	jnz fl_more
+	loda IPHI
+	lodb PEHI
+	xor
+	jnz fl_more
+	ldmi FLN,0           ; end of the program: none
+	jmp findline_ret
+fl_more:
+	loda IPHI            ; T0LO = number lo (fetch, then incip, inlined)
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
+	cpy dia
+	page 0
+	str T0LO
+	loda IPLO
+	inc_nz dia
+	str
+	jnc fl_h
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+fl_h:
+	loda IPHI            ; T0HI = number hi
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
+	cpy dia
+	page 0
+	str T0HI
+	loda IPLO
+	inc_nz dia
+	str
+	jnc fl_l
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+fl_l:
+	loda IPHI            ; CHAR = L, IP -> the L byte
 	lodb IPLO
 	pagr dia
 	ldr mar,dib
@@ -1044,60 +1217,44 @@ se_lp:
 	cpy dia
 	page 0
 	str CHAR
-	loda IPLO            ; incip
-	inc_nz dia
+	loda T1LO            ; T0 = wanted - stored - 1 (inline sub16, borrow in)
+	lodb T0LO
+	clc
+	suc_nz
 	str
-	loda IPHI
-	incc_nz dia
+	loda T1HI
+	lodb T0HI
+	suc_nz
 	str
-	loda CHAR
-	eqli dia,0x0D
-	jnz se_lp
-	jmp ret_common
-
-; findline -- non-leaf. Scans the stored program from $0100 for the first
-; line whose number is >= T0 (unsigned compare).
-; Inputs:  T0 = line number wanted, RAM[PE]
-; Outputs: IP = start of that line's header (or PE); RAM[FLN] = 0 no such
-;          line (IP = PE), 1 line number equal, 2 first line number greater;
-;          T1 = the wanted number (kept)
-; Clobbers: T0, LP, CHAR, everything fetch/incip/sub16 clobber
-findline:
-	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = wanted (sub16 never changes T1)
-	ldmi IPLO,0
-	ldi dob,1
-	str IPHI
-fl_lp:
-	call ipispe
-	jnc fl_more
-	ldmi FLN,0
-	jmp findline_ret
-fl_more:
-	cpw IPLO,IPHI,LPLO,LPHI   ; LP = this line's header
-	call fetch
-	str T0LO
-	call incip
-	call fetch
-	str T0HI             ; T0 = stored line number
-	call incip           ; IP -> body
-	call sub16           ; T0 = wanted - stored; cf = 1 iff wanted >= stored
-	jnc fl_gt
-	loda T0LO
-	eqli dia,0
-	jnz fl_skip
-	loda T0HI
-	eqli dia,0
-	jnz fl_skip
-	ldmi FLN,1           ; equal
-	jmp fl_f
-fl_gt:
-	ldmi FLN,2
-fl_f:
-	cpw LPLO,LPHI,IPLO,IPHI   ; IP = header of the candidate line
-	jmp findline_ret
+	jnc fl_fnd           ; borrow: stored >= wanted
 fl_skip:
-	call skipeol
+	loda IPLO            ; IP = next line's header (L bytes on)
+	lodb CHAR
+	add_nz
+	str IPLO
+	jnc fl_lp
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
 	jmp fl_lp
+fl_fnd:
+	ldmi FLN,2           ; the difference is $FFFF iff stored == wanted
+	loda T0LO
+	eqli dia,0xFF
+	jnz fl_f
+	loda T0HI
+	eqli dia,0xFF
+	jnz fl_f
+	ldmi FLN,1           ; equal
+fl_f:
+	loda IPLO            ; IP = the header: back over the L byte and the number
+	sui_nz dia,2
+	str
+	jc findline_ret      ; no borrow
+	loda IPHI
+	dec_nz dia
+	str
+	jmp findline_ret
 findline_ret:
 	return FNDLH,FNDLL
 
@@ -1117,31 +1274,50 @@ fetch:
 	str CHAR
 	return
 
-; incip -- leaf. IP = IP + 1 (16-bit; carry from IPLO into IPHI).
+; incip -- leaf. IP = IP + 1 (16-bit). The high byte is only touched when the low
+; byte wraps (1 time in 256), and then with a plain inc_nz (the carry is known to
+; be 1), which saves the instructions of incc_nz on the other 255 times.
 ; Inputs:  RAM[IPLO], RAM[IPHI]
-; Outputs: RAM[IPLO], RAM[IPHI] incremented; cf = carry out of IPHI; zf kept
+; Outputs: RAM[IPLO], RAM[IPHI] incremented; cf = carry out of IPLO (so 0 unless
+;          IPLO wrapped); zf kept
 ; Clobbers: dr, dia, dob, mar, cf, rr, RAM[254/255] (via call/return)
 incip:
 	loda IPLO
 	inc_nz dia
 	str
+	jnc ret_common       ; no carry into the high byte
 	loda IPHI
-	incc_nz dia
+	inc_nz dia           ; (cf is 1 here)
 	str
-	return
+	jmp ret_common
 
-; skipsp -- non-leaf. Advances IP over spaces (0x20); on return CHAR is the
-; first non-space character at IP (IP points at it).
+; skipsp -- slot routine (SKSP) without calls: fetch and incip are inlined, so a
+; call costs one pass of the loop (about 100 instructions) when there is nothing to
+; skip. Advances IP over spaces (0x20); on return CHAR is the first non-space
+; character at IP (IP points at it).
 ; Inputs:  RAM[IPLO], RAM[IPHI]
-; Outputs: IP advanced; RAM[CHAR]
-; Clobbers: everything fetch and incip clobber
+; Outputs: IP advanced; RAM[CHAR]; zf, dob, dia clobbered
+; Clobbers: dr, dia, dib, dob, mar, cf, zf, rr
 skipsp:
 sk_lp:
-	call fetch
-	loda CHAR
-	eqli dia,0x20
-	jnz skipsp_ret        ; not a space
-	call incip
+	loda IPHI            ; fetch
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda                 ; dia = the byte at IP
+	cpy dia              ; dob = the byte
+	loda                 ; dia = the byte again (page latch still on IP's page)
+	eqli dia,0x20        ; zf = 1 iff space (dob is not touched)
+	page 0
+	str CHAR             ; CHAR = the byte (zf kept)
+	jnz skipsp_ret       ; not a space
+	loda IPLO            ; incip
+	inc_nz dia
+	str
+	jnc sk_lp
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
 	jmp sk_lp
 skipsp_ret:
 	return SKSPH,SKSPL
@@ -1156,18 +1332,6 @@ isdigit:
 	xri_nz dia,0x30      ; dob = CHAR xor '0'
 	tfr dia,DIGIT        ; RAM[DIGIT] = dob; dia = DIGIT
 	sui_nz dia,10        ; cf = 1 (no borrow) iff DIGIT >= 10
-	jmp ret_common
-
-; shl16 -- leaf. T0 = T0 << 1 (16-bit).
-; Inputs: RAM[T0LO], RAM[T0HI]   Outputs: shifted; cf = bit shifted out
-; Clobbers: dr, dia, dob, mar, cf, rr, RAM[254/255] (via call/return)
-shl16:
-	loda T0LO
-	lsl_nz dia
-	str
-	loda T0HI
-	rlc_nz dia
-	str
 	jmp ret_common
 
 ; neg16 -- leaf. T0 = -T0 (two's complement, 16-bit).
@@ -1214,30 +1378,76 @@ add16:
 	str
 	jmp ret_common
 
-; pnum -- non-leaf. Parses unsigned decimal digits at IP into T0 (T0 = 10*T0
-; + digit per digit: 2T0 -> T1, 8T0 -> T0, T0 += T1, T1 = digit, T0 += T1).
-; Inputs:  RAM[IPLO], RAM[IPHI] -> first character
-; Outputs: RAM[T0LO/HI] = value mod 65536 (0 if no digits); IP -> first
-;          non-digit (not consumed); RAM[CHAR] = that character
-; Clobbers: T1, everything fetch/isdigit/add16/shl16/incip clobber
+; pnum -- non-leaf. Parses unsigned decimal digits at IP into T0. The first digit is
+; taken from RAM[DIGIT] (T0 = DIGIT); every further digit does T0 = 10*T0 + digit
+; (2T0 -> T1, 8T0 -> T0, T0 += T1, T0 += digit with an 8-bit add).
+; Inputs:  RAM[IPLO], RAM[IPHI] -> first character, which must be a digit, and
+;          RAM[DIGIT] = its value (isdigit / the inlined test in atom0 leave it)
+; Outputs: RAM[T0LO/HI] = value mod 65536; IP -> first non-digit (not consumed);
+;          RAM[CHAR] = that character
+; Clobbers: T1, CHAR, DIGIT, everything add16 clobbers. fetch, isdigit, the shifts and
+;           incip are inlined (v1.4: each call cost 103 instructions of call/return).
 pnum:
-	ldmi T0LO,0
-	str T0HI
+	loda DIGIT           ; the first digit: both callers have just classified the
+	cpy dia              ; character at IP, so T0 = DIGIT without the multiply
+	str T0LO
+	ldmi T0HI,0
+	loda IPLO            ; incip, inlined
+	inc_nz dia
+	str
+	jnc pn_lp
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
 pn_lp:
-	call fetch
-	call isdigit
-	jc pnum_ret         ; cf = 1: not a digit
-	call shl16           ; T0 = 2*T0
-	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = 2*T0
-	call shl16
-	call shl16           ; T0 = 8*old T0
-	call add16           ; T0 = 10*old T0
-	loda DIGIT
+	loda IPHI            ; fetch and isdigit, inlined
+	lodb IPLO
+	pagr dia
+	ldr mar,dib
+	loda
 	cpy dia
-	str T1LO
-	ldmi T1HI,0          ; T1 = DIGIT
-	call add16           ; T0 += DIGIT
-	call incip
+	page 0
+	tfr dia,CHAR         ; CHAR = the byte, dia = the byte
+	xri_nz dia,0x30      ; dob = CHAR xor '0'
+	tfr dia,DIGIT
+	sui_nz dia,10        ; cf = 1 iff not a digit
+	jc pnum_ret
+	loda T0LO
+	lsl_nz dia
+	str
+	loda T0HI
+	rlc_nz dia
+	str           ; T0 = 2*T0
+	cpw T0LO,T0HI,T1LO,T1HI   ; T1 = 2*T0
+	loda T0LO
+	lsl_nz dia
+	str
+	loda T0HI
+	rlc_nz dia
+	str
+	loda T0LO
+	lsl_nz dia
+	str
+	loda T0HI
+	rlc_nz dia
+	str
+	call add16           ; T0 = 10*old T0
+	loda T0LO            ; T0 += DIGIT (8-bit add, carry into T0HI)
+	lodb DIGIT
+	add_nz
+	str T0LO
+	jnc pn_nc
+	loda T0HI
+	inc_nz dia           ; (cf is 1 here)
+	str
+pn_nc:
+	loda IPLO            ; incip, inlined
+	inc_nz dia
+	str
+	jnc pn_lp
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
 	jmp pn_lp
 pnum_ret:
 	return PNUMH,PNUML
@@ -1410,9 +1620,60 @@ dv_d1:
 	call neg16           ; T0 = |dividend|
 dv_n1:
 	cpw T0LO,T0HI,T3LO,T3HI   ; T3 = Q = |dividend|
+; Common factors of two: while D is even, D = D/2 and Q = Q/2 (floor, so the
+; quotient is unchanged: floor(floor(n/2)/m) = floor(n/2m) for magnitudes). D is
+; never 0 here. A power of two (/2 /64 ...) ends with D = 1: no long division.
+dv_st:
+	loda T2LO
+	lsr_nz dia           ; cf = bit 0 of D
+	jc dv_odd
+	loda T2HI
+	lsr_nz dia
+	str
+	loda T2LO
+	rrc_nz dia
+	str                  ; D >>= 1
+	loda T3HI
+	lsr_nz dia
+	str
+	loda T3LO
+	rrc_nz dia
+	str                  ; Q >>= 1
+	jmp dv_st
+dv_odd:
+	loda T2LO
+	eqli dia,1
+	jnz dv_gen
+	loda T2HI
+	eqli dia,0
+	jz dv_q              ; D = 1: the quotient is Q
+dv_gen:
+	loda T3LO
+	eqli dia,0
+	jnz dv_g2
+	loda T3HI
+	eqli dia,0
+	jz dv_q              ; Q = 0: the quotient is 0
+dv_g2:
 	ldmi T1LO,0
 	str T1HI             ; R = 0
 	ldmi MDCNT,16
+; Leading zero bits of Q would only shift R = 0 along: shift them out first and
+; count them off, so the loop below runs once per significant bit of Q.
+dv_nrm:
+	loda T3HI
+	lsl_nz dia           ; cf = bit 15 of Q
+	jc dv_lp
+	loda T3LO
+	lsl_nz dia
+	str
+	loda T3HI
+	rlc_nz dia
+	str                  ; Q <<= 1
+	loda MDCNT
+	dec_nz dia
+	str
+	jmp dv_nrm
 dv_lp:
 	loda T3LO
 	lsl_nz dia
@@ -1440,6 +1701,7 @@ dv_nx:
 	loda
 	eqli dia,0
 	jnz dv_lp
+dv_q:
 	cpw T3LO,T3HI,T0LO,T0HI   ; T0 = quotient magnitude
 	loda MDSGN
 	lsl_nz dia
@@ -1454,7 +1716,14 @@ dv_nx:
 ; Outputs: T1 = left, T0 = right, IP past the right atom
 ; Clobbers: everything atom clobbers, plus RAM[T1LO/HI, T2LO/HI]
 getrhs:
-	call incip
+	loda IPLO            ; incip, inlined
+	inc_nz dia
+	str
+	jnc gr_ni
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+gr_ni:
 	cpw T0LO,T0HI,T2LO,T2HI
 	calls atom,ATH,ATL
 	cpw T2LO,T2HI,T1LO,T1HI
@@ -1469,6 +1738,7 @@ atom:
 	eqli dia,0x2D
 	jnz at_pos           ; not '-'
 	call incip           ; consume unary '-'
+	calls skipsp,SKSPH,SKSPL          ; atom0 expects CHAR = the first non-space
 	calls atom0,A0H,A0L
 	call neg16
 	jmp atom_ret

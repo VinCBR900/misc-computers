@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC port — handover (v3.4, interpreter V1.0)
+# MC14500 Tiny BASIC port — handover (v3.5, interpreter V1.4)
 
 Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -10,12 +10,52 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
 
 ## Status in one line
+
+**V1.4 (speed pass 4): the program store carries a length byte per line, GOTO
+remembers its last target, the number parser and the expression atoms are
+inlined, division skips powers of two.** `mcbasic.asm` v1.4 is 23,059 bytes
+(+2,910 vs v1.3, +14.4%; +21.4% vs v1.1), banner `MC14500 pBASIC V1.4`,
+`interp_test.py` v1.11; versus v1.3 the loop benchmark takes 43.2% fewer clocks
+(1,895,652), the Mandelbrot point 54.2% fewer (9,957,100) and a loop placed
+after 20 lines 71.7% fewer (2,566,828); versus v1.1 -66.5% and -75.7%. The whole
+pBASIC showcase up to one Mandelbrot row (`pbasic_showcase_1row.bas`, 32 points)
+takes 258,095,140 clocks, v1.3 took 1,062,994,100 (-75.7%). Output is identical
+to v1.3 on all four. The Verilog is unchanged. Details and the step
+table are in `speed_report.md`. What changed in the design:
+
+- **Stored line format is now `<number lo><number hi><L><text><CR>`** with
+  `L` = text length + 2 (the distance from the L byte to the next header), so
+  `findline` hops from line to line (about 960 instructions a line, was about
+  4,000) and a line costs text + 4 bytes. The editor computes and writes `L`,
+  `LIST` and the run loop skip three header bytes, `interp_test.py` v1.11
+  builds RAM images in this format (`ram_image`) and its store model and `oom`
+  set know the 4-byte overhead. Anything that builds program images by hand
+  must write the `L` byte.
+- **GOTO hint** in page-0 cells 150-153 (`HNLO/HNHI` line number, `HPLO/HPHI`
+  header address; `HPHI = 0` = none; these were the last free cells, so the stress
+  sentinel band now starts at 154): `findline` starts there when the wanted line
+  is not lower than the hint, GOTO sets it, reset / `NEW` / any edit clear it.
+  The `hint` set has cases for repeat, nearer and farther targets and for a hint
+  left beyond or inside a rewritten program; mutation checks (hint not cleared by
+  the editor or `NEW`) fail `interp_hint` (the new 27th test, `regress.sh` v1.13;
+  its own set because the Verilator testbench takes at most 1,024 input bytes and
+  `prog` is at 1,015).
+- `pnum` takes its first digit from `RAM[DIGIT]` (callers: the main loop after
+  `isdigit`, `atom0` with its inlined test) and inlines everything it called;
+  `shl16` is gone. `atom0` expects `CHAR` = first non-space (`atom` skips, also
+  after a unary minus). Division strips common factors of two and normalises the
+  dividend. `incip`, `skipsp` and `skipeol` touch IP's high byte only on carry.
+- Cost model change: a `call`/`return` pair is 103 instructions, and the
+  parser makes about 2,000 per Mandelbrot point, which is why inlining the
+  small leaves paid. The dearest step per clock saved is the GOTO hint
+  (+467 bytes for -4.7% on the Mandelbrot point, but -35% on a loop placed after
+  20 lines); see the table in `speed_report.md`.
 
 **V1.3: the banner is staged by the new assembler directive `rset`** (`ASM/Program.cs`
 v1.1, documented in `instructions.md` v1.8): 22 cells in 208 bytes instead of 396,
@@ -174,7 +214,7 @@ New this session:
   built in mcbasic v0.4 (below).
 
 - **Program store and run loop (step 8, `mcbasic.asm` v0.2):** lines are
-  stored as `<number lo><number hi><text><CR>` from `$0100`; `PE` (10/11) is
+  stored as `<number lo><number hi><text><CR>` from `$0100` (v1.4 adds an `L` byte after the number, see Status); `PE` (10/11) is
   the end. Editing is append-only like pBASIC: a typed number must be
   greater than every stored one, or equal to the LAST one (replace / delete
   with empty text); otherwise `!5`. Numbers are 0..32767 (unsigned compare
@@ -244,10 +284,11 @@ stock `tb.v` behaviour, not a bug in the programs.
 | `expr_test` | 1.0 | evaluator: 40 expressions (literals, variables incl. A/Z/Y, unary minus, `+ - =`, left-to-right, spaces, wrap, errors `a` `@` `[` `+` `5=`, equality hi-byte cases) + SP balanced | 161 bytes; table in the file header (from an independent Python reference) | | 13,935 |
 | `interp_transcript` | mcbasic v1.0 | set `imm`: 65 typed immediate lines (assignment, PRINT forms, WR, numbers, wrap, errors, IF, blank/long lines, a digit-first line stores a program line) -> echo/response transcript | `interp_test.py imm expect` (independent Python model) | `+rxhex=` from `interp_test.py imm rx`, `+idleclks=3000000` | 28,894 |
 | `interp_prog` | mcbasic v1.0 | set `prog`: line entry, replace/delete last, `!5` cases, LIST, RUN, GOTO (incl. hi-byte line numbers 266/300/522), IF nesting, END/NEW/RUN/LIST inside programs, `!1` mid-run | `interp_test.py prog expect` | as above with `prog` | 28,894 |
+| `interp_hint` | mcbasic v1.4 | set `hint`: the GOTO hint - repeated, nearer and farther targets, edits / deletes / `NEW` after a GOTO (a hint left beyond or inside a rewritten program must not be used) | `interp_test.py hint expect` | as above with `hint` | 23,059 |
 | `interp_arith` | mcbasic v1.0 | set `arith` (84 lines): `* / <` incl. signs, wrap, 32768 / 65535 operands, divide by 0 (`!2`, also in `A=1/0`), a missing right operand (`5*`, `5/`, `5<` give `!0`), no precedence (`2+3*4`), chains, `IF`/`WR` with the new operators | `interp_test.py arith expect` | as above with `arith` | 28,894 |
 | `interp_paren` | mcbasic v1.0 | set `paren` (55 lines): nesting 1-5 (depth 6 gives `!0`), missing `)`, stray `)`, `()`, `(+)`, `5*(`, adjacent groups `(3)(4)`, unary minus, `IF`/`WR`/assignment with parentheses, divide by 0 inside parentheses, spaces inside | `interp_test.py paren expect` | as above with `paren` | 28,894 |
 | `interp_ask` | mcbasic v1.0 | set `ask` (64 typed lines incl. answers): ASK with a number, an expression using variables, `-5*(2+3)`, spaces; `ASK 5` / `ASK` / `ask a` / `ASKF` (`!4`, nothing read); bad answers `+`, empty, `1/0` (variable unchanged); a 45-character answer (cut at 40); `AS F` (first-letter keyword); `IF 1 ASK G` and `IF 0 ASK G`; `A=3` still an assignment; a program that loops on ASK and ends on 0; a bad answer stopping a run; two ASKs in a row | `interp_test.py ask expect` | as above with `ask` | 28,894 |
-| `interp_stress` | mcbasic v1.0 | set `stress`: 8 deepest-nesting lines with the page-0 spare area 125-249 preloaded with `$A5`; transcript compare | `interp_test.py stress expect` | `+ram=` from `interp_test.py stress ram`, `+ramdump=<file>` | 28,894 |
+| `interp_stress` | mcbasic v1.0 | set `stress`: 8 deepest-nesting lines with the page-0 stack band preloaded with `$A5` (125-249 up to v1.3, 154-249 from v1.4: cells 150-153 are the GOTO hint); transcript compare | `interp_test.py stress expect` | `+ram=` from `interp_test.py stress ram`, `+ramdump=<file>` | 28,894 |
 | `interp_stack` | mcbasic v1.0 | same run as `interp_stress`: the dumped RAM must show the call stack never went below address 154 and the spare area intact (reached 172, 78 of 96 bytes) | `interp_test.py stress check <dump>` | | 28,894 |
 | `interp_oom` | mcbasic v1.0 demo build | set `oom`: store preloaded to `$07F0` (a line boundary shares PE's low byte), exact fits, `!3`, replace-last-too-long loses the line | `interp_test.py oom expect` | demo build, `+ram=` from `interp_test.py oom ram` | 28,838 |
 | `interp_show` | mcbasic v1.0 demo build | set `show`: `showcase.bas` preloaded (with `* / <`, parentheses and an ASK answered `12`); LIST, RUN, `12`, edit, RUN again | `interp_test.py show expect` | demo build, `+ram=` from `interp_test.py show ram`, `+idleclks=20000000` (GOTO scans are slow; run is about 296M clocks, ~50 s of wall time) | 28,838 |
@@ -436,7 +477,7 @@ feature, per Vincent's standing preference). Summary: 16-bit signed integers,
 no overflow detection, literals wrap mod 65536; operators `= + - * / <` and one
 unary minus, strictly left to right (no precedence), parentheses 5 deep; no `>`;
 line numbers 0..32767, append / replace-last only (`!5`), store full `!3`;
-`ASK` is INPUT (no prompt; a bad answer stops a run); `GOTO` needs an existing line and searches from line 1 (about 24,000 clocks per stored line passed); keywords by first
+`ASK` is INPUT (no prompt; a bad answer stops a run); `GOTO` needs an existing line and searches from the first line (v1.4: about 3,900 clocks per stored line passed, starting at the previous GOTO's target when the new one is not lower; the figure was about 24,000 before v1.2); keywords by first
 letter (so `REM` runs the program); variables A-Z; 40-character input line,
 no editing keys, no input buffering; uncalibrated serial timing.
 
@@ -478,7 +519,8 @@ tests, mutation checks and before/after clocks; archive the old one):
    RAM[254:255] in their own 2-byte slot instead of using the stack
    (about 150 instructions instead of 750 per enter/leave). Estimated 20-25%
    fewer instructions. Not built; check the byte cost (53 `leave` sites).
-3. GOTO line cache (`optimisation/goto_hint.patch`; from the `MC14500` directory run
+3. (Done in v1.4, built differently: cells 150-153, a length byte per line;
+   `goto_hint.patch` is obsolete, kept for reference.) GOTO line cache (`optimisation/goto_hint.patch`; from the `MC14500` directory run
    `patch -p1 < BASIC/optimisation/goto_hint.patch`, checked to reproduce the
    prototype byte for byte): one entry (valid flag, line
    number, header address) in page 0 bytes 125-129; GOTO sets it, any edit or
@@ -494,7 +536,7 @@ tests, mutation checks and before/after clocks; archive the old one):
    ignores it (ROM address is 15 bits): about 1 byte per site, 200-300 bytes
    in all. Check `computer.v` first.
 5. A faster `findline`/`skipeol` inner loop (per-line work is about 24,000
-   clocks), after 1-3.
+   clocks), after 1-3. (Done in v1.4: length byte, about 3,900 clocks a line.)
 
 Rejected: 16-bit macros (no saving), a second subtract primitive (the single
 `sub16` chain already exists).
@@ -663,7 +705,7 @@ set, and check by mutation that the new cases fail for a broken copy.
   the port section.
 - `MC14500/BASIC/` — this file, `pBASIC65c02.asm` (reference interpreter,
   NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c`, `arithcheck.py`,
-  `regress.sh` v1.12 with the older versions in `tools/archive/`, `rsetcheck.py`, `simulator_and_assembler.md`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
+  `regress.sh` v1.13 with the older versions in `tools/archive/`, `rsetcheck.py`, `simulator_and_assembler.md`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
   (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md`).
 - Generated and ignored: `asm.exe`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
