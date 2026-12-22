@@ -2,9 +2,14 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC Interpreter -- Architecture -- v1.0
+# MC14500 Tiny BASIC Interpreter -- Architecture -- v1.1
 
 ## Changelog
+- v1.1: brought up to `mcbasic.asm` v1.5. `par_save`/`par_rest` and `isdigit`
+  are no longer routines (each had one caller and is now inline); `IDX` holds
+  an address in `IBUF`, not an index; the keyword chain in `dispatch` and the
+  operator chain in `expr1` are ordered by how often they run, and `expr1`
+  tests bit 5 of the character first. No other change.
 - v1.0 (this revision): first draft, written against `mcbasic.asm` v1.4,
   `instructions.md` v1.8, `macros.txt` and `Program.cs` v1.1 (all current
   `main` at the time of writing). Explains the two-layer architecture (native
@@ -185,7 +190,7 @@ below):
 
 1. **Plain `call`/`return`** for leaves -- routines that make no calls of
    their own, e.g. `putc`/`putd`, `crlf`'s own calls to `putc`, `isletter`,
-   `neg16`, `sub16`, `add16`, `isdigit`, `incip`, `fetch`, `ipispe`, `put`.
+   `neg16`, `sub16`, `add16`, `incip`, `fetch`, `ipispe`, `put`.
    The return address lives in the shared 254/255 pair, which is safe
    precisely because a leaf never calls anything that could overwrite it
    before it returns.
@@ -198,13 +203,16 @@ below):
    purely by never needing one: a slot costs nothing at run time and about
    51-52 bytes once, against roughly 440 instructions per call for the
    `enter`+`push_ret`+`leave_ret` sequence the macro layer still offers.
-3. **A hand-rolled mini software stack -- `par_save`/`par_rest`** -- for the
+3. **A hand-rolled mini software stack -- the push and pop inside `atom0`** -- for the
    single cycle of routines that genuinely can call themselves: `expr1` ->
    `getrhs` -> `atom` -> `atom0`, re-entered when `atom0` sees `(` and
    recurses into `expr1` for the parenthesised sub-expression. `at_par`
    pushes `T2` and all four of that cycle's return slots (10 bytes) onto a
    small descending stack in RAM (pointer in `SPADDR`) before the nested
-   call, and pops them back after. Nesting is capped at 5 levels (`PDEP`,
+   call, and pops them back after; both blocks are written out inline in
+   `at_par` (they were the routines `par_save`/`par_rest` until v1.5, but
+   each had a single caller, and the inline form saves 136 bytes and the
+   240 instructions of two call/return sequences a `(`). Nesting is capped at 5 levels (`PDEP`,
    checked in `atom0`), which is why "parentheses nest 5 deep" is a fixed
    limit rather than "as much as free RAM allows" -- it is the one place in
    the interpreter where recursion is possible at all, and it is handled by
@@ -221,11 +229,11 @@ program store (section 6). From `mcbasic.asm`'s own `equ` table:
 | 8-9 | `IP`: interpreter pointer (page, offset) into the program store |
 | 10-11 | `PE`: program-end pointer (one past the last stored line) |
 | 12-13 | `LP`: a saved pointer (editor, `ASK`, `LIST`) |
-| 14-30 | `CHAR`, `DIGIT`, `ERR`, `VAROFF`, `IOCH`, `IDX`, `LZ`, `FORCE`, `TMP`, `FIRST`, `VSAVE`, `JUMP`, `BODY`, `FLN`, `MDSGN`, `MDCNT`, `PDEP` -- interpreter working cells (see each routine's own header comment for exact use) |
+| 14-30 | `CHAR`, `DIGIT`, `ERR`, `VAROFF`, `IOCH`, `IDX` (the `IBUF` address `getline` stores the next character at), `LZ`, `FORCE`, `TMP`, `FIRST`, `VSAVE`, `JUMP`, `BODY`, `FLN`, `MDSGN`, `MDCNT`, `PDEP` -- interpreter working cells (see each routine's own header comment for exact use) |
 | 32-83 | `VARS`: the 26 BASIC variables `A`-`Z`, 2 bytes each |
 | 84-124 | `IBUF`: the 40-character input line buffer (also where the startup banner is staged, see section 7) |
 | 125-148 | private return slots for the non-recursive non-leaf routines (section 4.2) and the recursion cycle's own slots (section 4.3) |
-| 149 | `PTMP`: `par_save`/`par_rest`'s own scratch pointer |
+| 149 | `PTMP`: scratch pointer of `atom0`'s parenthesis push and pop |
 | 150-153 | the GOTO hint (`HNLO/HNHI` line number, `HPLO/HPHI` header address; section 6) |
 | 154-249 | the parenthesis software stack (5 levels x 10 bytes; section 4.3) |
 | 250 | `SPADDR`: that stack's pointer |
@@ -314,7 +322,12 @@ single number, variable or parenthesised sub-expression; `atom` adds the
 optional unary minus; `getrhs` consumes an operator and parses the next
 atom; `expr1` is the loop that ties them together, with all six operators
 inlined directly in its body (each ends `jmp ex_lp` to look for the next
-operator). The parenthesis case is the one place this cycle calls itself,
+operator). The loop first tests bit 5 of the next character, which every
+operator has set and a CR or a letter (the usual ends of an expression) has
+clear, so those skip the chain of compares; the compares themselves run in
+the order `+ < * / - =`, because each one costs 29 instructions and the
+first ones are met most often. `dispatch` orders its keyword compares the
+same way (`P I G W A E R N L`). The parenthesis case is the one place this cycle calls itself,
 handled by the mini stack in section 4.3.
 
 Multiplication (`*`) is a shift-and-add algorithm, LSB first, that stops as

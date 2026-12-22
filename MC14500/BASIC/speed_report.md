@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Speed passes -- interpreter v1.2, v1.3 and v1.4
+# Speed passes -- interpreter v1.2, v1.3, v1.4 and v1.5
 
 Goal: fewer executed instructions (4 clocks each) without touching the Verilog.
 Measured on the demo build with the `BASIC/optimisation/` programs; clocks are
@@ -246,6 +246,47 @@ whole pBASIC showcase up to and including one Mandelbrot row (32 points,
 1,062,994,100 clocks on v1.3 and 258,095,140 on v1.4 (-75.7%). (Run the fuzz on
 a copy of the ROM text: re-assembling `mcbasic.asm` while it runs gives a false
 difference.)
+
+## v1.5: size pass 5 and the free speed steps
+
+The request was: only speed steps that cost almost no ROM (dispatch order,
+operator order), then ROM size off the hot path. Measured as above (C simulator,
+demo build, benchmark output compared with v1.3; "-" = not measured alone).
+
+| step | loop_baseline clocks | mandel_1point clocks | ROM |
+|---|---|---|---|
+| v1.4 (merged, PR #9) | 1,895,652 | 9,957,100 | 23,059 B |
+| 14. keyword order `P I G W A E R N L`, operator order `+ < * / - =` | 1,882,080 (-0.7%) | 9,900,724 (-0.6%) | 23,059 B (0) |
+| 15. bit-5 test before the operator compares | 1,851,120 (-1.6%) | 9,848,944 (-0.5%) | 23,086 B (+27) |
+| 16. paired conditional jumps share one `ldi dr` | 1,849,840 (-0.1%) | 9,841,456 (-0.1%) | 22,990 B (-96) |
+| 17. `par_save` / `par_rest` inline in `at_par` | - | 9,764,656 (-0.8%) | 22,854 B (-136) |
+| 18-25. size steps (`isdigit`, `IDX`, `ipispe`, sign tail, `pnum` entry through `incip`, ...) | 1,852,440 (+0.1%) | 9,779,304 (+0.2%) | 22,373 B (-481) |
+| banner V1.5 | 1,852,448 | 9,779,312 | 22,375 B (+2) |
+| **v1.5 total vs v1.4** | **-2.3%** | **-1.8%** | **-684 B (-3.0%)** |
+
+`loop_after_20_lines.bas`: 2,566,828 -> 2,515,384 (-2.0%). The showcase up to one
+Mandelbrot row (`pbasic_showcase_1row.bas`): 258,095,140 -> 253,953,508 (-1.6%);
+the output is byte-identical to v1.3 apart from the banner digit.
+
+Why each speed step pays: the keyword compares in `dispatch` and the operator
+compares in `expr1` are chains (an operator test is 29 instructions), so putting
+the common statements (`PRINT`, `IF`, `GOTO`) and operators (`+`, `<`, `*`) first
+shortens the average chain (measured operator frequencies on the Mandelbrot point: `*` 96,
+`/` 80, `<` 69, `+` 66, `-` 16, `=` 1; the loop: `+` 20, `<` 20). The bit-5 test is
+six one-instruction `ld dia` reads plus a store, 27 B: every operator character
+has bit 5 set while CR, letters and the other expression terminators have it
+clear, so those skip all six compares. Step 17 removes two call/return pairs
+from every `(` (240 instructions) and the routines' 136 B. The `pnum` step (in
+rows 18-25) is the one trade: -114 B for +17 instructions per number parsed, a
+loop of 20 `N=N+1` +0.14%.
+
+Verification on the v1.5 ROM (22,375 bytes): regress 27/27 on Verilator and on
+the C simulator; `marlint.py` 130 uses / 0 problems; `arithcheck.py` for
+`*`, `+`, `-`, `/`; expression fuzz against the v1.0 reference ROM; differential
+`fuzz_interp.py` against the v1.0 reference (banner differs); 8bitworkshop
+`check.py` and `check_show.py pbasic`; `sync.sh check` and `copyright.py --check`
+clean. The Verilog is unchanged (the same PR adds comment-only notes to
+`computer.v` and `MC14500.v`; the code is identical once comments are removed).
 
 ## What is left
 

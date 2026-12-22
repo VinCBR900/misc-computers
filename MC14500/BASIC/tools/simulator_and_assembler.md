@@ -137,7 +137,7 @@ fewer bytes than an `ldmi` list, by exploiting the shift registers `mar` and
 `dob`:
 
 ```
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.4\r"    ; 22 cells, 208 bytes (ldmi: 396)
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.5\r"    ; 22 cells, 208 bytes (ldmi: 396)
 ```
 
 It writes the page selected by the last `page`, needs IEN = OEN = 1, and clobbers
