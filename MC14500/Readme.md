@@ -79,9 +79,11 @@ limitations.
 | `ASM/instructions.md` | Instruction set overview |
 | `ASM/macros.txt` | Macro definitions (no comments allowed) |
 | `ASM/interp/mcbasic.asm`| Tiny BASIC interpreter |
+| `ASM/interp/ARCHITECTURE.md` | How the interpreter is built: the 1-bit CPU, the macro layer and the interpreter's own conventions |
 | `BASIC/optimisation/pbasic_showcase.bas` | Preloaded Demo BASIC program including mandelbrot |
 | `VerilogImpl/mc14500` | MC14500 1-bit CPU verilog |
 | `VerilogImpl/computer`| Tholin's extended Computer Design |
+| `VerilogImpl/computer/ARCHITECTURE.md` | Hardware reference: block diagram, I/O ports, clocking, open issues (KiCad sheet differences) |
 | `../mc14500_8bitworkshop` | Working directory for 8bitworkshop simulator which needs all files together |
 | `../mc14500_8bitworkshop/mc14500_top.v` | Top level verilog code that wraps `computer.v` with an IDE VDU terminal  |
 | `../mc14500_8bitworkshop/LICENSE` | Copy of the repository's MIT licence (the IDE ignores it) |

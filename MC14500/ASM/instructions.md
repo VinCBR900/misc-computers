@@ -175,7 +175,7 @@ Syntax: a list of `<addr>=<value>` items separated by commas; blanks are free.
 Example (the interpreter's banner: text at IBUF, CR as the end, and the interpreter pointer `IP` set to the text):
 
 ```
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.4\r"
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.5\r"
 ```
 
 The assembler prints `rset (line N): n cells in B bytes (ldmi would need 18*n)`. Measured: banner 22 cells 208 bytes (396), 64 random bytes 559 (1,152), 40 random cell/value pairs 371 (720). The order is found by a deterministic integer search (fixed seed, no floating point), so the same source always assembles to the same bytes; it is a good order, not proven the best one. Moving a table to a different start address can change the size by several percent: try a few (the banner is cheapest at IBUF itself, 208 bytes, against 214..229 for the other starts 85..105).

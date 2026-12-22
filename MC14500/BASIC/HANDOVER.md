@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC port — handover (v3.5, interpreter V1.4)
+# MC14500 Tiny BASIC port — handover (v3.6, interpreter V1.5)
 
 Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -10,12 +10,47 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
 
 ## Status in one line
+
+**V1.5 (size pass 5): `mcbasic.asm` v1.5 is 22,375 bytes (-684 vs v1.4, -3.0%;
+10,393 of the 32,768 free), banner `MC14500 pBASIC V1.5`, `interp_test.py` v1.12,
+and 1.6 to 2.3% fewer clocks, with no behaviour change.** Loop benchmark
+1,852,448 clocks (-2.3%), Mandelbrot point 9,779,312 (-1.8%), loop after 20 lines
+2,515,384 (-2.0%), showcase up to one Mandelbrot row 253,953,508 (-1.6%, output
+identical to v1.3 and v1.4). The Verilog is unchanged. Brief: only steps that are
+almost ROM-size free for speed, then size savings off the hot path
+(`speed_report.md` v1.5 section, `size_report.md`). What changed:
+
+- Speed, +27 B: the dispatch keyword compare order is `P I G W A E R N L`
+  (most common statement first), the operator chain order is `+ < * / - =`
+  (measured frequencies), and `ex_lp` tests bit 5 of `CHAR` with six `ld dia`
+  reads before the compare chain (every operator character has bit 5 set; CR
+  and letters, the usual ends of an expression, have it clear), so those skip
+  the six `eqli` compares.
+- Size: two consecutive conditional jumps to the same target share one
+  `ldi dr` (`ipispe`, `findline`, `ex_eq` and the multiply and divide
+  loops: -96 B);
+  `par_save` / `par_rest` are inlined into `at_par` and `isdigit` into `main`
+  (routines gone; `at_par` saves 240 instructions per `(`); `ldmi X,K` followed
+  by the same constant becomes `str`; `IDX` is the absolute IBUF address; `ipispe`
+  has one exit; `*` and `/` share the sign fix tail; `atom0`'s error tail is
+  shared with "missing `)`"; `pnum` enters its loop through the `incip` that
+  consumes the first digit (-114 B for +17 instructions per number).
+- `ARCHITECTURE.md` (`ASM/interp/`) is v1.1 and describes the above. The
+  hardware reference `VerilogImpl/computer/ARCHITECTURE.md` v1.0 and the doc
+  fixes of the same PR (`instructions.md` v1.9 section "Skipped instructions
+  and RTN", comment-only notes in `computer.v` and `MC14500.v`, KiCad status in
+  the READMEs) were added alongside; no Verilog behaviour changed.
+- Ideas measured or estimated and not done: `at_par` copy loops (about -1,000 B
+  but about +10% on the Mandelbrot point), decimal print by a /10 loop (-250 to
+  -350 B, number printing about 2.6x slower), leaf calls sharing the high-byte
+  store (needs assembler support), `LIST` not restoring `IP` (-144 B, changes
+  `LIST` inside a program), GOTO hint without the HN cells (about -80 B).
 
 **V1.4 (speed pass 4): the program store carries a length byte per line, GOTO
 remembers its last target, the number parser and the expression atoms are
@@ -47,7 +82,7 @@ table are in `speed_report.md`. What changed in the design:
   its own set because the Verilator testbench takes at most 1,024 input bytes and
   `prog` is at 1,015).
 - `pnum` takes its first digit from `RAM[DIGIT]` (callers: the main loop after
-  `isdigit`, `atom0` with its inlined test) and inlines everything it called;
+  its digit test, `atom0` with its inlined test) and inlines everything it called;
   `shl16` is gone. `atom0` expects `CHAR` = first non-space (`atom` skips, also
   after a unary minus). Division strips common factors of two and normalises the
   dividend. `incip`, `skipsp` and `skipeol` touch IP's high byte only on carry.
@@ -461,9 +496,9 @@ again at step 8.
 - **`rtn` skip** is not modelled (see `instructions.md`, "Skipped
   instructions and RTN").
 - Apply the tight RX poll to the older tests? (default: no.)
-- `>` is not built (write `B<A`); ROM is 28,894 of 32,768 bytes (3,874 free)
-  and each feature must be measured first. `dispatch` (1,670), `edit`
-  (1,769), `stmt_list` (1,084), `findline` (1,034) and the other big routines
+- `>` is not built (write `B<A`); ROM is 22,375 of 32,768 bytes (10,393 free,
+  v1.5) and each feature must be measured first. In v1.0 `dispatch` (1,670),
+  `edit` (1,769), `stmt_list` (1,084), `findline` (1,034) and the other big routines
   could be shrunk (shared pointer-copy helper, fewer `loda`/`cpy` pairs).
 - Stack worst case: 78 of 96 bytes measured, analytic bound about 82-90; if
   nesting limits grow (parentheses > 5, GOSUB) re-run `interp_stack`.
@@ -698,9 +733,10 @@ set, and check by mutation that the new cases fail for a broken copy.
 ## Files in this repository (fork, branch `main`)
 
 - `MC14500/ASM/` — `macros.txt`, `instructions.md` (v1.9), the C# assembler,
-  `interp/` (`mcbasic.asm` the interpreter V1.4, `interp_test.py` v1.11 model
-  and cases, `showcase.bas`, `mk_demo.py`, `archive/mcbasic_v0.1.asm` ...
-  `_v0.5.asm`, `archive/interp_test_v1.0.py` ... `_v1.5.py`,
+  `interp/` (`mcbasic.asm` the interpreter V1.5, `interp_test.py` v1.12 model
+  and cases, `ARCHITECTURE.md` v1.1 (software architecture), `showcase.bas`,
+  `mk_demo.py`, `archive/mcbasic_v0.1.asm` ... `_v1.4.asm`,
+  `archive/interp_test_v1.0.py` ... `_v1.11.py`, `archive/ARCHITECTURE_v1.0.md`,
   `archive/showcase_v1.bas`, `_v2.bas`), `test_pgms/` (the tests in the table below, e.g.
   `ram_preload_test.asm` + `.hex`, `hellorld`, `mandelbrot`, `pnum_test`,
   `varstore_test`, `repl_line_test`, `expr_test`, `dispatch_test2`, etc.;
@@ -708,7 +744,8 @@ set, and check by mutation that the new cases fail for a broken copy.
   `archive/` (`macros_pre_stack.txt`, `macros_pre_pagr.txt`,
   `instructions_pre_stack.md`, `instructions_pre_pagr.md`,
   `instructions_pre_rr.md`).
-- `MC14500/VerilogImpl/computer/` — `computer.v` (v1.2), `tb.v`
+- `MC14500/VerilogImpl/computer/` — `computer.v` (v1.2), `ARCHITECTURE.md` (v1.0,
+  hardware reference: block diagram, ports, timing, 12 open issues), `tb.v`
   (v1.4), `bench.cpp` (v1.1), `archive/` (`computer_v1.1.v`, `tb_v1.0.v` stock,
   `tb_v1.1.v`, `tb_v1.2.v`, `tb_v1.3.v`, `bench_v1.0.cpp`).
 - `mc14500_8bitworkshop/` (repository root) — the 8bitworkshop project, see
@@ -717,6 +754,6 @@ set, and check by mutation that the new cases fail for a broken copy.
   NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c`, `arithcheck.py`,
   `regress.sh` v1.13 with the older versions in `tools/archive/`, `rsetcheck.py`, `simulator_and_assembler.md`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
-  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md` to `HANDOVER_v3.4.md`).
+  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md` to `HANDOVER_v3.5.md`).
 - Generated and ignored: `asm.exe`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
   output, except `macros.txt`), `ASM/interp/gen/`, `*.bin`, `*.lst`.

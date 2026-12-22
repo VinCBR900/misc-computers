@@ -144,6 +144,31 @@ the room is needed: the inline `incip` copies share one 149-byte shape (the
 carry branch is 65 bytes of it), `dsp_top` and `dsp_let` classify the first
 letter twice.
 
+(v1.5, size pass 5: the ROM shrinks to 22,375 B, -684 B (-3.0%) from v1.4,
+10,393 B of the 32 KB free, with 1.6 to 2.3% fewer clocks and no behaviour
+change. Sequence of ROM sizes: 23,059 (keyword and operator order, free) ->
+23,086 (bit-5 test in `ex_lp`, +27) -> 22,990 (paired jumps share one `ldi dr`,
+-96) -> 22,854 (`par_save` / `par_rest` inline in `at_par`, -136) -> 22,750
+(`isdigit` inline in `main`, `prt16` sets `T3HI` once, -104) -> 22,726 (`ldmi`
+then the same constant as `str`, -24) -> 22,665 (`IDX` as an absolute IBUF
+address, -61) -> 22,648 (`ipispe` single exit, -17) -> 22,596 (dead `jmp`,
+shared error tail of `atom0`, -52) -> 22,487 (`*` and `/` share the sign-fix
+tail, -109) -> 22,373 (`pnum` entered through the `incip` that consumes the
+first digit, -114) -> 22,375 (banner V1.5, +2). Two jumps in a row to one label
+need only one `ldi dr` (16 B) because `xor`, `eqli` and `loda` leave `dr` alone.)
+
+Not done in v1.5, with the estimates: `par_save` / `par_rest` as copy loops
+instead of the unrolled inline copies (about -1,000 B but about +10% clocks
+on the Mandelbrot point, so not on the hot path); decimal output by repeated
+division by 10 (-250 to -350 B, number printing about 2.6x slower); leaf calls in
+the same 256-byte page sharing the seven-`sti` high-byte store (needs assembler
+support, est. -250 to -340 B); `LIST` not restoring `IP` (-144 B, but `LIST`
+inside a program would then change the run position); the GOTO hint without its
+page-0 cells (about -80 B); `ex_eq` through `sub16` (-47 B, slower); an `abs16`
+leaf (-72 B, +0.8% on Mandelbrot). Restructuring `LIST` and the editor (equal-case
+last-line test, one loop for `ed_hd` / `ed_cp`, sharing the `ASK` / `LET` prefix)
+measured at or below break-even.
+
 Not done: sharing the `pr_str` loop with `LIST` (a terminator cell instead of
 the fixed `"`) measured -74 B and passed all tests, but was left out as a
 marginal gain.

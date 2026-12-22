@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.11
+# interp_test.py -- v1.12
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -24,6 +24,8 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.12 -- banner V1.5 (mcbasic v1.5; the model is otherwise unchanged: that
+#           release changed no behaviour, only speed and size).
 #   v1.11 -- banner V1.4; stored line format of mcbasic v1.4: [number lo, number hi, L, text, CR]
 #           with L = len(text) + 2 (the distance from the L byte to the next line).
 #           ram_image writes the L byte, the store model charges len + 4 bytes a
@@ -56,7 +58,7 @@
 import sys
 
 M = 0xFFFF
-BANNER = "MC14500 pBASIC V1.4"   # printed by mcbasic.asm after reset; keep in step
+BANNER = "MC14500 pBASIC V1.5"   # printed by mcbasic.asm after reset; keep in step
 STORE = 1792          # bytes of program store (pages 1-7)
 
 IMM = [
