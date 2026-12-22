@@ -120,19 +120,19 @@ the code).
 
 ## How to resume (10 minutes)
 
-This file lives in the fork `VinCBR900/misc-computers`, branch `basic-v1.0`
+This file lives in the fork `VinCBR900/misc-computers`, branch `main`
 (upstream base: `89Mods/misc-computers` commit `88930ac`; `git diff 88930ac`
 shows every change). Paths below are from the repository root.
 
 1. `apt-get update && apt-get install -y mono-mcs verilator` (used: Mono
    6.8, Verilator 5.020). `apt-get update` must come first in a fresh sandbox.
-2. Clone the fork and check out the branch.
+2. Clone the fork.
 3. Build and run the regression:
    ```
    bash MC14500/BASIC/tools/build.sh MC14500        # asm.exe (repo root, ignored by git) and VerilogImpl/computer/obj_dir/Vtb
    MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/regress.sh /tmp/out
    ```
-   Expected last line: `passed=24 failed=0` (about 1.5 minutes once built; `RUNSIM=runsim_c.sh` uses the C simulator and takes about 20 s). Use
+   Expected last line: `passed=27 failed=0` (about 1.5 minutes once built; `RUNSIM=runsim_c.sh` uses the C simulator and takes about 20 s). Use
    `bash` as shown. Single test: `MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/runsim.sh test_pgms/pnum_test.asm /tmp/o.out +hex +idleclks=400000 +maxclks=30000000`.
 4. If any file you expect is missing, ask Vincent before rebuilding anything
    from memory (his standing rule).
@@ -450,6 +450,16 @@ again at step 8.
   (`showcase.bas`, 20 lines), and the receive path has no buffering, so the
   terminal must pace characters (about one per echo time). A ROM copy would
   cost ~18 bytes of ROM per program byte, so it is not planned.
+- **KiCad files** (`MC14500/KiCad`, last changed in 2023) predate the v1.x
+  changes: no page latch, no UART_rx, old DIA/DIB load gating, and the DIA/DIB
+  shift registers clocked from CLK2 where `computer.v` uses /CLK2. The sheet
+  also has no reset source and no serial connector.
+- **MC14500B clock polarity:** the datasheet times everything from X1; the
+  board drives X2 and `MC14500.v` sets X1 = X2. Unconfirmed on silicon: the
+  model fails if its CPU is clocked on the opposite phase, and as modelled at
+  4 MHz the instruction setup is short of the datasheet's 400 ns minimum.
+- **`rtn` skip** is not modelled (see `instructions.md`, "Skipped
+  instructions and RTN").
 - Apply the tight RX poll to the older tests? (default: no.)
 - `>` is not built (write `B<A`); ROM is 28,894 of 32,768 bytes (3,874 free)
   and each feature must be measured first. `dispatch` (1,670), `edit`
@@ -675,9 +685,9 @@ MC14500 files were touched.
 
 ## Next steps, in order
 
-1. Optimisation plan items 1-5 (above), one version each (the port is done
-   apart from a browser check).
-2. Browser check of the 8bitworkshop page (needs the default branch to hold
+1. Optimisation plan items 1-5 (above), one version each.
+2. Re-check the 8bitworkshop page in the browser after any `computer.v` or
+   `mc14500_top.v` change (the first run is done; the default branch holds
    `mc14500_8bitworkshop/`).
 3. Backspace in `getline`, a break check during RUN, input buffering.
 4. Baud calibration for real hardware; real-hardware loading of the showcase.
@@ -685,10 +695,10 @@ Every feature: update KNOWN LIMITATIONS in the header, extend
 `showcase.bas` (not with LIST), add cases to the matching `interp_test.py`
 set, and check by mutation that the new cases fail for a broken copy.
 
-## Files in this repository (fork, branch `basic-v1.0`)
+## Files in this repository (fork, branch `main`)
 
-- `MC14500/ASM/` — `macros.txt`, `instructions.md` (v1.4), the C# assembler,
-  `interp/` (`mcbasic.asm` the interpreter V1.0, `interp_test.py` v1.6 model
+- `MC14500/ASM/` — `macros.txt`, `instructions.md` (v1.9), the C# assembler,
+  `interp/` (`mcbasic.asm` the interpreter V1.4, `interp_test.py` v1.11 model
   and cases, `showcase.bas`, `mk_demo.py`, `archive/mcbasic_v0.1.asm` ...
   `_v0.5.asm`, `archive/interp_test_v1.0.py` ... `_v1.5.py`,
   `archive/showcase_v1.bas`, `_v2.bas`), `test_pgms/` (the tests in the table below, e.g.
@@ -707,6 +717,6 @@ set, and check by mutation that the new cases fail for a broken copy.
   NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c`, `arithcheck.py`,
   `regress.sh` v1.13 with the older versions in `tools/archive/`, `rsetcheck.py`, `simulator_and_assembler.md`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
-  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md`).
+  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md` to `HANDOVER_v3.4.md`).
 - Generated and ignored: `asm.exe`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
   output, except `macros.txt`), `ASM/interp/gen/`, `*.bin`, `*.lst`.

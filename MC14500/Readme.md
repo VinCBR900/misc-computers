@@ -6,7 +6,7 @@
 
 The gate-level MC14500 computer from `MC14500/VerilogImpl` (74xx logic, one
 MC14500 ICU, 2 KB 6116 RAM) running the MC14500 Tiny BASIC interpreter
-(`MC14500/ASM/interp/mcbasic.asm`) in the [8bitworkshop]([https://8bitworkshop.com](https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v)
+(`MC14500/ASM/interp/mcbasic.asm`) in the [8bitworkshop](https://8bitworkshop.com/redir.html?platform=verilog&githubURL=https%3A//github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop&file=mc14500_top.v)
 IDE, with the IDE's keyboard and a 32-column green text display.
 
 The CPU board is the real netlist, not a behavioural stand-in. Only the ROM
@@ -76,10 +76,10 @@ limitations.
 |---|---|
 | `BASIC/HANDOVER.md` | Handover document to get you up and running |
 | `ASM/Program.cs` | Assembler |
-| `ASM/instructions.md` | Insturction set overview |
+| `ASM/instructions.md` | Instruction set overview |
 | `ASM/macros.txt` | Macro definitions (no comments allowed) |
 | `ASM/interp/mcbasic.asm`| Tiny BASIC interpreter |
-| `BASIC/optimization/pbasic_showcase.asm` | Preloaded Demo BASIC program including mandelbrot |
+| `BASIC/optimisation/pbasic_showcase.bas` | Preloaded Demo BASIC program including mandelbrot |
 | `VerilogImpl/mc14500` | MC14500 1-bit CPU verilog |
 | `VerilogImpl/computer`| Tholin's extended Computer Design |
 | `../mc14500_8bitworkshop` | Working directory for 8bitworkshop simulator which needs all files together |
@@ -110,11 +110,15 @@ the instruction register change on the same clock edge. Verilator 5 never
 showed it; the IDE's simulator evaluates the netlist in a different order and
 did (the interpreter lost results after about 45,000 clocks). It is a real
 race between two propagation paths, so the fix applies to hardware too. The
-KiCad files in this repository are not updated.
+KiCad files in this repository (last changed in 2023) are not updated, and
+are behind more than this fix: they have no RAM page latch and no UART
+receive input (both v1.1), and they clock the DIA/DIB shift registers from
+CLK2 where `computer.v` uses /CLK2. Treat `computer.v` as the reference
+design.
 
 ## How it was checked
 
-- Native Verilator 5: all 22 regression programs pass
+- Native Verilator 5: all 27 regression programs pass
   (`MC14500/BASIC/tools/regress.sh`), and the typed test sets (`imm`, `prog`,
   `arith`, `paren`, `ask`) give the expected transmit bytes and the expected
   screen (`tb_8bw/check.py`); the showcase preload prints what the model

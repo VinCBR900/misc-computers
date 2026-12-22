@@ -33,9 +33,11 @@
  *     existing 74HC08. The load itself is unchanged: the
  *     old pulses in S1 and S0 loaded the same data, the S0 pulse is the one
  *     that remains.
- *     (74HC08 pin numbers, for a schematic or build: U26 pins 4/5 =
- *     CLK2_b/CLK1_b, pin 6 = S0_win, wired to U26 pin 2 and U5 pin 12 in
- *     place of CLK2_b. The KiCad files in this repo are not updated.)
+ *     (74HC08 pin numbers in this note follow this file's gate order, not the
+ *     KiCad sheet, where U26 pins 4-6 are already the DIA gate (U26B). To
+ *     build from the sheet: put S0_win on the spare gate U26C (pins 9, 10 ->
+ *     8) and wire its output in place of CLK2_b on U26 pin 2 and U5 pin 13.
+ *     The KiCad files in this repo are not updated.)
  *
  * CHANGES IN v1.1:
  *   - RAM expanded from 256B to the 6116s full 2KB via a new dedicated 3bit

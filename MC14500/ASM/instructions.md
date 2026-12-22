@@ -3,10 +3,13 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.8
+# Macro / ISA documentation -- v1.9
 
 ## Changelog
-- v1.8 (this revision): new assembler directive `rset <addr>=<value>[, ...]`
+- v1.9 (this revision): documentation only. New section "Skipped instructions
+  and RTN" (side effects of skipped instructions; `rtn` does not skip in the
+  models); `dr` width corrected to 16 bits (15 used by the program counter).
+- v1.8: new assembler directive `rset <addr>=<value>[, ...]`
   (assembler v1.1, `Program.cs`): initialises RAM cells with the fewest
   instructions by exploiting that `mar` and `dob` are shift registers (see the
   `rset` section after `ldmi`). 22 banner cells cost 208 bytes instead of the 396
@@ -31,7 +34,7 @@
   every routine that calls another one (twelve), and no longer uses
   `enter`/`leave`/`callb`/`returnb`, which stay defined. Previous text archived as `archive/instructions_pre_slots.md`;
   the macro file before the addition as `archive/macros_pre_slots.txt`.
-- v1.5 (this revision): code-size pass over `macros.txt` (interpreter ROM
+- v1.5: code-size pass over `macros.txt` (interpreter ROM
   28,894 -> 18,490 bytes together with `interp/mcbasic.asm` v1.1). No macro
   changed meaning, but some contracts were tightened:
   - `ldi dr` is 15 bits (PC bit 15 is not connected, ROM <= 32 KB);
@@ -116,9 +119,20 @@ As data is processed serially by shifting it out of dia and dib one bit at a tim
 
 Future revisions of this computer may use ring-shifters for dia and dib to preserve their original values.
 
-The Destination Register, dr, is special as it is 15, 16 or 17 bits wide, depending on the implementation, and bits need to be shifted in MSB first. It buffers the value the program counter will be set to when a `jmp` is executed by the MC14500.
+The Destination Register, dr, is special as it is 16 bits wide (the program counter uses 15 of them), and bits need to be shifted in MSB first. It buffers the value the program counter will be set to when a `jmp` is executed by the MC14500.
 
 The `rtn` instruction of the MC14500 has been wired to clear the mar to 0, to make address setup faster, though the macro assembler currently does not yet use this in any way. Theoretically, it is possible to use this to skip shifting in the leading zeroes of an address.
+
+## Skipped instructions and RTN
+
+Only `skz` skips. The CPU runs a skipped instruction as a `nopo`, but its I/O address nibble is still latched and decoded, so on this board:
+
+- a skipped instruction with address 3 or 4 still shifts `dia` or `dib` by one bit;
+- a skipped instruction with address 1 or 2 still loads `dia` or `dib` from RAM, as `nopo 1` or `nopo 2` would.
+
+Do not skip over an instruction that addresses ports 1 to 4 unless that is intended. `computer.v` and `sim14500` both behave this way. Whether a real MC14500B pulses FLAG O for a skipped instruction has not been checked.
+
+On a real MC14500B the datasheet says `rtn` also skips the next instruction. Neither the CPU model in `MC14500.v` nor `sim14500` implements that skip, and no macro uses `rtn`, so nothing here depends on it. Add the skip to both models before using `rtn` to clear `mar`.
 
 ## ldi [reg],[imm]
 

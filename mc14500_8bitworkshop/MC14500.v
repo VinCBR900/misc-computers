@@ -1,4 +1,20 @@
 // Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
+//
+// MODEL NOTES (comments only; behaviour unchanged)
+//   - X1 is modelled as a copy of X2. The datasheet times everything from X1
+//     (pin 14); computer.v drives X2 (pin 13) from /CLK1 and leaves X1 open.
+//     Whether X1 follows or inverts X2 on a real chip is unconfirmed. Clocking
+//     this model on the opposite phase breaks the computer design.
+//   - The instruction is latched on the falling edge of X2 and executed on the
+//     rising edge; WRITE is high while X2 is high.
+//   - Only SKZ skips. A real MC14500B also skips after RTN (datasheet); not
+//     modelled. A skipped instruction becomes NOPO, but computer.v still
+//     latches its I/O address (see instructions.md, "Skipped instructions
+//     and RTN").
+//   - RST is sampled on the rising edge of X2: it clears RR and holds skip
+//     set. IEN and OEN have no reset; programs start with `setup`.
+//   - The ICU's propagation delays are not modelled (clock to flag outputs up
+//     to 400 ns, to DATA up to 500 ns at 5 V).
 `default_nettype none
 
 module mc14500(
