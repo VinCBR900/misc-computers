@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Size pass -- interpreter v1.1 (macros.txt v1.5)
+# Size passes -- interpreter v1.1 to v1.6 (macros.txt v1.5; v1.6 section at the end)
 
 Goal: reduce the ROM image of `ASM/interp/mcbasic.asm` without touching the
 Verilog (the model stays 1970s-buildable 7400 hardware) and without changing
@@ -172,3 +172,63 @@ measured at or below break-even.
 Not done: sharing the `pr_str` loop with `LIST` (a terminator cell instead of
 the fixed `"`) measured -74 B and passed all tests, but was left out as a
 marginal gain.
+
+## v1.6: the assembler optimises, size pass 6
+
+The Verilog is unchanged; this pass changed the assembler (now `ASM/asm14500.c`,
+see `ASM/instructions.md` v1.10), the page-0 cell numbers and two details of
+`mcbasic.asm` v1.6. ROM 22,375 B -> **19,988 B (-2,387 B, -10.7%)**, 12,780 B of
+the 32 KB free; the ROM is the same behaviour (regress 28/28, expression and
+statement fuzz against the v1.5 ROM).
+
+| step | ROM | change |
+|---|---|---|
+| v1.5 (merged, PR #10), assembler of v1.5 | 22,375 B | |
+| `callhi`: a call whose return address has the same high byte as that of an earlier call in the same straight line (RAM[255] already holds it) needs no high-byte store (`call` 51 B -> `calllo` 34 B, 18 of 61 sites) | 22,069 B | -306 |
+| `regs`: redundant `ld 0` / `ldc 0` dropped, `mar` loads shift only the bits that change or start from `rtn` | 20,869 B | -1,200 |
+| `call` macro: the low address block first, so its second `mar` load is a one-shift partial load | 20,564 B | -305 |
+| **assembler alone on the unchanged v1.5 source** | **20,564 B** | **-1,811** |
+| return-slot cells reassigned (high and low cell of a slot pair differ in few bits, so `return H,L` loads shift less) | 20,187 B | -377 |
+| `LIST` does not save and restore `IP` (see below) | 20,039 B | -148 |
+| four fall-throughs: `isletter` -> `ret_common`, `put` -> `incip`, `dsp_sv` -> `dispatch_ret`, variable path of `atom0` -> `atom0_ret` | 19,988 B | -51 |
+
+The first three rows are the assembler's own work (`asm14500 interp/mcbasic.asm`
+prints a report line for each optimisation; on the v1.6 source it reads `callhi`
+18 of 61 call sites, 306 B; `regs` 1,889 B: 308 redundant `ld 0` / `ldc 0`, 295
+shortened `mar` loads, 99 `mar` loads started with `rtn`). By switch, the v1.6
+source assembles to 22,183 B with `-noopt`, 21,894 B with `-noregs` (callhi and
+call order only), 20,150 B with `-nocallhi`, 20,275 B with `-nortn` and 19,988 B
+by default. The `rtn` way of clearing `mar` (`rtn` then `nopo 0`) saves 287 B,
+but the model's `rtn` does not skip and the real chip's does (the simulator
+has `--rtnskip`), so `-nortn` keeps the `ld 0` / `sto mar` form for anyone who
+wants no assumption about that.
+
+**`LIST` and the interpreter pointer.** `LIST` used to save `IP` in `LP` and
+restore it, so a `LIST` inside a running program printed the program and carried
+on. Without the save and restore `LIST` finishes with `IP = PE` like `END`, so a
+`LIST` statement inside a program ends the run: that is the only behaviour change
+of the pass, listed in KNOWN LIMITATIONS. Restoring `IP` again costs about 148 B.
+`interp_test.py` v1.13 models it (`10 IF A LIST` / `30 LIST`), and `fuzz_interp.py`
+v1.2 never stores a `LIST` line.
+
+**Fall-throughs.** Four tails were moved so that the commonest user falls into
+the shared tail and saves a `jmp` (3 B for `jmp`, 16 B for the `ldi dr` in front of
+it when it is the only user): hot-path profiles chose which jumper gets the
+fall-in slot of each tail (`isletter` for `ret_common`, `put` for `incip`, the
+store of `dsp_sv` for `dispatch_ret`, the variable path of `atom0`). `dsp_list` into
+`dsp_stop` and the loop rotations gain nothing (the test still needs its own
+jump).
+
+**Not applicable: skipping with `skz` or `oen`.** A one-byte skip (`skz` swallowing
+the next instruction, as `BIT` does on the 6502) or an `oen` block replacing a
+conditional jump needs the skipped code to be short and to consist of `sto` /
+`stoc` only, because only those two are gated by `oen` (`str`, `nopo`, `jmp`, `rtn`
+are not). In `mcbasic.asm` every forward conditional jump skips at least 36 bytes
+(five sites are within 40 B), and those blocks contain `str`, `loda` and so on,
+so no site qualifies and nothing was built. The conditional jump is `ldi dr,X` (16 B)
+plus the flag load, `skz` and `jmp` (about 19 B); with `dr` preloaded it is 3 B.
+
+Not done, with estimates (see `HANDOVER.md`): the high byte of `calls` slots could be
+elided like `callhi` does for `call`; partial `dr` loads (about -212 B); a
+dataflow pass over labels; copy loops for `at_par`; division by 10 for decimal
+output (-250 to -350 B, slower).

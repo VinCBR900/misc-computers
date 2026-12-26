@@ -2,9 +2,17 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC Interpreter -- Architecture -- v1.1
+# MC14500 Tiny BASIC Interpreter -- Architecture -- v1.2
 
 ## Changelog
+- v1.2: brought up to `mcbasic.asm` v1.6 and the C assembler `asm14500.c`
+  (replaces `Program.cs`): the assembler section names the optimiser (callhi,
+  regs, lint) and the listing; the return-slot cells are scattered over 125-199
+  (the slot-cell reassignment) with the GOTO hint at 150-153 and the paren stack
+  at 200-249; `LIST` no longer uses `LP` and keeps no interpreter pointer (it ends
+  the run like `END`); section 4.1 lists the fall-throughs (`isletter` into
+  `ret_common`, `put` into `incip`, `dsp_sv` into `dispatch_ret`, the variable
+  path of `atom0` into `atom0_ret`). Old version in `archive/ARCHITECTURE_v1.1.md`.
 - v1.1: brought up to `mcbasic.asm` v1.5. `par_save`/`par_rest` and `isdigit`
   are no longer routines (each had one caller and is now inline); `IDX` holds
   an address in `IBUF`, not an index; the keyword chain in `dispatch` and the
@@ -38,7 +46,7 @@ language**, never in raw MC14500 opcodes. A source line is one of:
 - a call to a **macro** defined in `macros.txt` (see section 3), which expands
   -- possibly through several more macros -- into native instructions.
 
-`Program.cs` (the assembler) resolves this in four passes:
+`asm14500.c` (the assembler; `Program.cs` is its frozen C# predecessor) resolves this in four passes:
 
 1. **Symbols** -- collect every label and `equ`.
 2. **Macro expansion** -- repeatedly scan every line against every macro
@@ -52,7 +60,18 @@ language**, never in raw MC14500 opcodes. A source line is one of:
 4. **Encoding** -- each remaining line is exactly one output byte:
    `(address << 4) | opcode`. Output is `<name>.bin` (raw ROM image),
    `<name>.txt` (one hex byte per line, for `$readmemh`) and `<name>.lst`
-   (symbol table plus a disassembly-style listing).
+   (the listing: optimisation reports, symbol table, every statement with its
+   address and size and its bytes, and a closing `Symbols:` table).
+
+Between 2 and 4 the assembler also **optimises the native stream** (on by
+default, `-noopt` turns it off): `callhi` turns a `call` into the shorter
+`calllo` where RAM[255] provably already holds the high byte of the return
+address, and `regs` tracks RR and `mar` through the native instructions to drop
+redundant `ld 0`/`ldc 0` and to shift only the bits of `mar` that change (or clear
+`mar` with `rtn` + `nopo 0`). Both repeat until the layout stops changing, since
+which calls qualify depends on page boundaries. A lint warns where `sti`/`ldi dob`
+need RR = 1 and RR is not provably 1. None of this appears in the source: the
+interpreter assembles 2,195 bytes smaller than with `-noopt`.
 
 So "the architecture" is really two architectures stacked: the real MC14500
 hardware (section 2), and a software ISA built from it (section 3) that
@@ -64,7 +83,7 @@ in the interpreter source at all.
 
 The MC14500 is a 1-bit CPU: every native instruction is one 8-bit ROM byte,
 a 4-bit opcode and a 4-bit address, and processes exactly one bit per
-instruction. The 16 opcodes (`Program.cs`'s final encoding table) are
+instruction. The 16 opcodes (`asm14500.c`'s final encoding table) are
 `nopo, ld, ldc, and, andc, or, orc, xnor, sto, stoc, ien, oen, jmp, rtn, skz,
 nopf`. There is no 8-bit adder, no general register file and no stack in
 hardware -- only a single one-bit result flip-flop (`rr`) and whatever is
@@ -116,7 +135,7 @@ macro and interpreter layers maintain (section 6).
 new macro header). All of the human-readable reference material --
 semantics, changelog, worked examples -- lives in `instructions.md` instead.
 A macro definition is a header line (`name arg1,arg2,...`) followed by
-tab-indented body lines; `Program.cs`'s `Macro` class matches a source line
+tab-indented body lines; `asm14500.c`'s macro table matches a source line
 against a header by instruction name and argument count, then expands it by
 substituting arguments into the body **as text**. Four substitution forms
 appear in `macros.txt` and in `mcbasic.asm` itself:
@@ -163,7 +182,7 @@ substitution can do -- explain most of what looks unusual about
 2. **A macro argument cannot carry arithmetic.** There is no `$a+1`. This is
    why `cpw {a},{b},{c},{d}` (word copy) takes four separate addresses
    instead of two plus an implied `+1`, and why the `rset` RAM-initialiser
-   is an assembler *directive* living in `Program.cs` rather than a macro --
+   is an assembler *directive* living in `asm14500.c` rather than a macro --
    it has to parse string literals and choose a store order, neither of
    which text substitution can do.
 
@@ -190,7 +209,12 @@ below):
 
 1. **Plain `call`/`return`** for leaves -- routines that make no calls of
    their own, e.g. `putc`/`putd`, `crlf`'s own calls to `putc`, `isletter`,
-   `neg16`, `sub16`, `add16`, `incip`, `fetch`, `ipispe`, `put`.
+   `neg16`, `sub16`, `add16`, `incip`, `fetch`, `ipispe`, `put`. Their shared
+   `return` is `ret_common` (`jmp ret_common`, 17 bytes instead of an inline 52);
+   `isletter` is placed right in front of it and falls into it, and `put` falls
+   into `incip`. In the same way the assignment store (`dsp_sv`) falls into
+   `dispatch_ret` and the variable path of `atom0` into `atom0_ret`: each shared
+   tail has one fall-through, given to the commonest path.
    The return address lives in the shared 254/255 pair, which is safe
    precisely because a leaf never calls anything that could overwrite it
    before it returns.
@@ -228,14 +252,14 @@ program store (section 6). From `mcbasic.asm`'s own `equ` table:
 | 0-7 | `T0`-`T3`: four 16-bit scratch words (lo, hi), used by the expression evaluator and arithmetic routines |
 | 8-9 | `IP`: interpreter pointer (page, offset) into the program store |
 | 10-11 | `PE`: program-end pointer (one past the last stored line) |
-| 12-13 | `LP`: a saved pointer (editor, `ASK`, `LIST`) |
+| 12-13 | `LP`: a saved pointer (editor, `ASK`) |
 | 14-30 | `CHAR`, `DIGIT`, `ERR`, `VAROFF`, `IOCH`, `IDX` (the `IBUF` address `getline` stores the next character at), `LZ`, `FORCE`, `TMP`, `FIRST`, `VSAVE`, `JUMP`, `BODY`, `FLN`, `MDSGN`, `MDCNT`, `PDEP` -- interpreter working cells (see each routine's own header comment for exact use) |
 | 32-83 | `VARS`: the 26 BASIC variables `A`-`Z`, 2 bytes each |
 | 84-124 | `IBUF`: the 40-character input line buffer (also where the startup banner is staged, see section 7) |
-| 125-148 | private return slots for the non-recursive non-leaf routines (section 4.2) and the recursion cycle's own slots (section 4.3) |
+| 125-199 | the 24 private return-slot cells (12 slot pairs: 8 for the non-recursive non-leaf routines, section 4.2, and 4 for the recursion cycle, section 4.3), in cells chosen so that the high and low bytes differ in as few bits as possible and `return H,L` shifts less (see the `equ` block); the unused cells of the range are spare, except 149-153 below |
 | 149 | `PTMP`: scratch pointer of `atom0`'s parenthesis push and pop |
 | 150-153 | the GOTO hint (`HNLO/HNHI` line number, `HPLO/HPHI` header address; section 6) |
-| 154-249 | the parenthesis software stack (5 levels x 10 bytes; section 4.3) |
+| 200-249 | the parenthesis software stack (5 levels x 10 bytes; section 4.3) |
 | 250 | `SPADDR`: that stack's pointer |
 | 252-255 | the `call`/`return` slot pairs (253/252 second slot, 255/254 default) |
 
@@ -261,7 +285,9 @@ the last `GOTO` target, so a loop's back-edge starts the search there
 instead of from the top of the program (`HPHI = 0` means "no hint"; it is
 cleared by reset, `NEW` and any edit). The editor (`m_edit`) computes and
 writes the `L` byte when a line is typed; `LIST` and the run loop both skip
-the three-byte header the same way.
+the three-byte header the same way. `LIST` walks `IP` through the whole text and
+ends at `PE`; since v1.6 it does not save `IP`, so it ends with `dsp_stop`'s
+`IP = PE` and a `LIST` inside a running program ends the run (known limitation).
 
 A typed numbered line can only be **appended** (a number greater than every
 stored line) or used to **replace or delete the last stored line**
@@ -400,8 +426,9 @@ as an assembler error, only as a runtime bug on real timing or a code path
   changelog.
 - **`macros.txt`** -- the macro bodies themselves (no comments possible; see
   section 3).
-- **`Program.cs`** -- the assembler; `BASIC/tools/simulator_and_assembler.md`
-  is the usage guide (build, run, source format, output files).
+- **`asm14500.c`** -- the assembler (`Program.cs` is the frozen C# one);
+  `BASIC/tools/simulator_and_assembler.md` is the usage guide (build, run,
+  source format, output files) and `instructions.md` documents its options.
 - **`mcbasic.asm`'s own header** -- BASIC syntax, the expression grammar,
   every known limitation, the error codes, and the full version history
   with measured size/speed deltas for each optimisation pass.

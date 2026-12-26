@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Speed passes -- interpreter v1.2, v1.3, v1.4 and v1.5
+# Speed passes -- interpreter v1.2 to v1.6
 
 Goal: fewer executed instructions (4 clocks each) without touching the Verilog.
 Measured on the demo build with the `BASIC/optimisation/` programs; clocks are
@@ -287,6 +287,34 @@ the C simulator; `marlint.py` 130 uses / 0 problems; `arithcheck.py` for
 `check.py` and `check_show.py pbasic`; `sync.sh check` and `copyright.py --check`
 clean. The Verilog is unchanged (the same PR adds comment-only notes to
 `computer.v` and `MC14500.v`; the code is identical once comments are removed).
+
+## v1.6: the assembler, the slot cells and `LIST`
+
+No instruction was added to the hot path: the clocks fall because the assembler
+generates fewer instructions (the `regs` optimiser removes redundant loads and
+shortens `mar` loads, `callhi` removes the seven-`sti` high-byte store of the
+leaf calls) and because the slot cells were renumbered (`return H,L` shifts fewer
+bits). Measured as above (C simulator, demo build, output identical to v1.5 on all
+four programs):
+
+| step | loop_baseline | mandel_1point | loop after 20 lines | showcase row | ROM |
+|---|---|---|---|---|---|
+| v1.5 (merged, PR #10) | 1,852,448 | 9,779,312 | 2,515,384 | 253,953,508 | 22,375 B |
+| asm14500 on the v1.5 source (callhi, regs, call order) | 1,730,380 (-6.6%) | 9,200,136 (-5.9%) | 2,351,860 (-6.5%) | 238,530,172 (-6.1%) | 20,564 B |
+| + slot cells reassigned, `LIST` without `IP` save | 1,695,620 (-8.5%) | 9,011,816 (-7.8%) | 2,301,820 (-8.5%) | 234,531,584 (-7.6%) | 20,039 B |
+| + four fall-throughs (**v1.6**) | **1,680,320 (-9.3%)** | **8,961,768 (-8.4%)** | **2,281,080 (-9.3%)** | **233,332,948 (-8.1%)** | **19,988 B** |
+
+The fall-throughs saved a `jmp` (and a `ldi dr` where it was the only jumper) on
+`isletter` -> `ret_common`, `put` -> `incip`, the assignment store and the
+variable path of `atom0`: 51 B and about 0.9% of the clocks. The jump profile
+(PC traces of the four benchmarks) chose which jumper gets each fall-in slot.
+
+Timing caveat: the `regs` optimiser clears `mar` with `rtn` + `nopo 0` in 99 places.
+The model's `rtn` does not skip; the real chip's does, so on real silicon those
+places run one instruction fewer. `-nortn` assembles the `ld 0` / `sto mar` form
+instead (+287 B), and `sim14500 --rtnskip` runs the skipping behaviour for a check.
+The assembler never changes the instruction after a `skz`, and a program that
+times itself by counting instructions must use `-noregs`.
 
 ## What is left
 
