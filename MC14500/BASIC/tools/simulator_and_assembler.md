@@ -2,24 +2,29 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 assembler and C simulator -- v1.0
+# MC14500 assembler and C simulator -- v1.1
 
 How to build and run the two tools that turn an MC14500 assembly program into a
-ROM image and run it without the Verilator model: the assembler `asm.exe`
-(`MC14500/ASM/Program.cs`, v1.1) and the instruction-level C simulator
-`sim14500` (`MC14500/BASIC/tools/sim14500.c`, v1.2). The instruction and macro
-reference is `MC14500/ASM/instructions.md` (v1.8); the interpreter that these
+ROM image and run it without the Verilator model: the assembler `asm14500`
+(`MC14500/ASM/asm14500.c`, v1.0) and the instruction-level C simulator
+`sim14500` (`MC14500/BASIC/tools/sim14500.c`, v1.3). The instruction and macro
+reference is `MC14500/ASM/instructions.md` (v1.10); the interpreter that these
 tools were built to test is `MC14500/ASM/interp/mcbasic.asm`.
 
 History:
+- v1.1 -- the assembler is the C program `asm14500` (replaces the Mono `asm.exe`):
+  options, the optimisations (callhi, regs), the register-state lint, the listing
+  with its Symbols section; the simulator has `--rtnskip`; `runsim_c.sh` passes
+  `ASMFLAGS` / `SIMFLAGS`; new checkers `asmoptcheck.py` and `fuzz_asmopt.py`.
+  Old version archived as `archive/simulator_and_assembler_v1.0.md`.
 - v1.0 -- first version (assembler v1.1 with `rset`, simulator v1.2).
 
 ## 1. The toolchain at a glance
 
 ```
- source.asm  --asm.exe + macros.txt-->  source.bin   raw ROM image (what sim14500 and the board load)
+ source.asm  --asm14500 + macros.txt-->  source.bin   raw ROM image (what sim14500 and the board load)
                                         source.txt   one hex byte per line ($readmemh; Verilator +rom=, 8bitworkshop .hex)
-                                        source.lst   symbol table and one line per ROM byte
+                                        source.lst   listing: symbol table, every statement with its address, Symbols
  source.txt/.bin --sim14500-->  serial output on stdout (TX), optional RAM dump
  source.txt      --Vtb (Verilator model of computer.v, the reference)-->  the same, gate level
 ```
@@ -28,35 +33,49 @@ Nothing here changes the Verilog: the model in `VerilogImpl/computer/computer.v`
 is 74xx-series logic that could have been built in the 1970s, and `sim14500`
 is a behavioural copy of it (checked against Verilator, section 6).
 
-Build everything once (Linux; needs Mono's `mcs`, a C compiler, and Verilator
-only if you want the reference model):
+Build everything once (Linux; needs a C compiler, and Verilator only if you
+want the reference model):
 
 ```
-bash MC14500/BASIC/tools/build.sh MC14500      # asm.exe (repo root) + the Verilator model
+bash MC14500/BASIC/tools/build.sh MC14500      # asm14500 (repo root) + the Verilator model
 gcc -O2 -o sim14500 MC14500/BASIC/tools/sim14500.c
 ```
+
+Both C programs build with gcc, clang or tcc (Windows: `tcc -o asm14500.exe
+MC14500/ASM/asm14500.c`). The scripts in this folder build them on demand when
+they are missing or older than their source (`CC`, `CFLAGS` select the compiler,
+default `gcc -O2`; `CFLAGS=` with tcc).
 
 ## 2. The assembler
 
 ### Build and run
 
 ```
-mcs -out:asm.exe MC14500/ASM/Program.cs        # Mono; ASM.csproj builds it with .NET 7
+gcc -O2 -o asm14500 MC14500/ASM/asm14500.c     # or: tcc -o asm14500.exe MC14500/ASM/asm14500.c
 cd MC14500/ASM
-mono ../../asm.exe interp/mcbasic.asm          # on Windows with native .NET: ..\..\asm.exe interp\mcbasic.asm
+../../asm14500 interp/mcbasic.asm              # Windows: ..\..\asm14500.exe interp\mcbasic.asm
 ```
 
 - It must be started in the folder that holds `macros.txt` (it opens
   `macros.txt` in the current directory), normally `MC14500/ASM`.
 - One source file per run. The three outputs are written next to the source with
   the extension replaced: `.bin`, `.txt`, `.lst`.
+- Options: `-verbose` (listing with every macro expanded), `-noopt` (no
+  optimisation: the bytes of the original assembler), `-nocallhi`, `-noregs`,
+  `-nortn`, `-nolint`, `-help`. The optimisations (callhi, regs), the lint and the
+  listing format are described in `instructions.md`, section "The assembler
+  (asm14500)". Optimised sites and warnings are printed on the console as well.
 - It prints `Pass 1` ... `Pass 4` and any `rset` size lines. **An error stops
   the run with a message `Error on line N: ...` and a normal exit status (0), and
   writes no output files; a `.bin` left over from an earlier good run is still
   there.** Delete the outputs first (`runsim.sh` does) or look for the message.
+  A bad command line, a missing file or a malformed `macros.txt` exits with 1.
 - The assembler does not limit the image to the board's size: the program
   counter is 15 bits wide, so the ROM is at most 32,768 bytes; a larger image
   assembles but cannot run.
+- `ASM/Program.cs` (the C# assembler, v1.1) is no longer maintained; the
+  optimising C# draft that `asm14500.c` was ported from is
+  `ASM/archive/Program_v1.2.cs.txt` (the two give identical bytes).
 
 ### Source format
 
@@ -137,7 +156,7 @@ fewer bytes than an `ldmi` list, by exploiting the shift registers `mar` and
 `dob`:
 
 ```
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.5\r"    ; 22 cells, 208 bytes (ldmi: 396)
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.6\r"    ; 22 cells, 208 bytes (ldmi: 396)
 ```
 
 It writes the page selected by the last `page`, needs IEN = OEN = 1, and clobbers
@@ -155,16 +174,21 @@ on the assembler side by `BASIC/tools/rsetcheck.py`.
   the `$readmemh` format the Verilator testbench (`+rom=`) reads and the
   8bitworkshop `.hex` files use; it is **not** Intel HEX. (The repository's
   `.gitignore` ignores `.bin`, `.lst` and `ASM/**/*.txt`.)
-- `.lst` -- `equ name decimal 0xHEX` for every symbol (labels included, in the
-  assembler's table order), a blank line, then `HH <tab> mnemonic <tab> arg` for
-  every ROM byte after macro expansion. Use it to see what a macro really emitted.
+- `.lst` -- the listing: a header with the options, the ROM size and every
+  optimisation report, `equ name decimal 0xHEX` for every symbol (labels
+  included), then every source statement with its address and size and, as
+  address / byte / mnemonic rows, its ROM bytes (with `-verbose` also the
+  expansion of every macro), and last a `Symbols:` table (label or equ, address
+  or value, USED/UNUSED). Use it to see what a macro really emitted and what the
+  optimiser removed.
 
 ### Four passes
 
 1. Read the file, drop comments, record labels and `equ`s, and count the length
    of every instruction (macros: recursively) to know each address.
 2. Expand macros until none are left.
-3. `ldi rr,N` and `sti N,X` become native instructions.
+3. `ldi rr,N` and `sti N,X` become native instructions; the optimisers run (layout,
+   callhi, expansion and regs are repeated until the choices stop changing).
 4. Encode the bytes and write `.lst`, `.bin` and `.txt`.
 
 ## 3. The C simulator `sim14500`
@@ -215,6 +239,7 @@ first). The program starts at address 0, as the board does after reset.
 | `-w ADDR` / `-W ADDR` | Log every write to a logical RAM address (0..2047) / stop at the first write. Repeatable. |
 | `-m ADDR LEN` | Dump LEN RAM bytes from ADDR to stderr at exit (up to four). |
 | `--pctrace N` | Print the first N program-counter changes to stderr as `[sim] pc#I clk C addr A`. |
+| `--rtnskip` | `rtn` also skips the next instruction, as the MC14500B datasheet says (default: it does not, like `MC14500.v`). Code from the assembler's `regs` optimiser (`rtn` + `nopo 0`) runs the same either way; `asmoptcheck.py` and `fuzz_asmopt.py` run both. |
 | `--help` | Print the usage. Numbers accept decimal, `0xHEX` and `0octal`. |
 
 Exit status 0 after a normal stop (halt, idle limit, clock limit, input
@@ -240,7 +265,7 @@ other purpose in the middle of a byte would desynchronise it.
   registers; a value is shifted in LSB first. `mar` and `dob` keep the first bit
   in their top stage, so RAM is bit-reversed inside the 6116, which the simulator
   hides: all files and options use logical addresses.
-- Only `skz` skips; `rtn` clears `mar` (it does not skip).
+- Only `skz` skips; `rtn` clears `mar` (it does not skip, unless `--rtnskip`).
 - A skipped instruction still latches its I/O address nibble: it still shifts
   `dia`/`dib` for addresses 3/4 and still does the parallel load (as a `nopo`)
   for addresses 1/2.
@@ -264,9 +289,11 @@ reference (it is the netlist); use it for a final run.
 |---|---|
 | run one program on the gate-level model | `bash BASIC/tools/runsim.sh test_pgms/x.asm out +hex +idleclks=400000 +maxclks=30000000` (assembles, then runs `Vtb`) |
 | the same on the C simulator | `bash BASIC/tools/runsim_c.sh test_pgms/x.asm out +hex ...` (the testbench plusargs are translated) |
-| all validated tests (26) | `MC14500_ROOT=<MC14500 dir> bash BASIC/tools/regress.sh`; `RUNSIM=runsim_c.sh` for the C simulator |
+| all validated tests (28) | `MC14500_ROOT=<MC14500 dir> bash BASIC/tools/regress.sh`; `RUNSIM=runsim_c.sh` for the C simulator |
 | the interpreter against its Python model | `ASM/interp/interp_test.py` (sets imm, prog, arith, paren, ask, stress, oom, show), run by `regress.sh` |
 | the `rset` directive | `test_pgms/rset_test.asm` (hardware) and `BASIC/tools/rsetcheck.py` (assembler errors, determinism, size) |
+| the assembler's options, optimisations and lint | `BASIC/tools/asmoptcheck.py` (options, lint cases, Tholin's programs built five ways, random programs `-noopt` against optimised, also with `--rtnskip`); `BASIC/tools/fuzz_asmopt.py` is its fuzzer (modes callhi / regs / both; env `SIMFLAGS`) |
+| assemble and run in one step | `BASIC/tools/runsim_c.sh` (env `ASMFLAGS` = assembler options, `SIMFLAGS` = simulator options) |
 | arithmetic of the interpreter | `BASIC/tools/arithcheck.py` (`*`, `+`, `-` against Python on 1,225+ pairs each) |
 | a rewritten macro against its original | `BASIC/tools/macrocheck.py` (exhaustive over the operand values) |
 | static check of `mar`, RR and `dr` assumptions | `BASIC/tools/marlint.py interp/mcbasic.asm` |
@@ -289,6 +316,9 @@ reference (it is the netlist); use it for a final run.
   routine that calls another one.
 - The assembler's exit status does not report errors (section 2); `runsim.sh` and
   `runsim_c.sh` check for the `.bin` instead and exit with 3 if it is missing.
+- The optimiser changes instruction counts (`regs` removes loads, `rtn` + `nopo 0` replaces
+  shifts): a program that times itself by counting instructions must be assembled
+  with `-noregs`. Code with `sti` / `ldi dob` that depends on RR = 1 gets a lint warning.
 - The simulator's input queue is 4,096 bytes per run; `--input` lines are echoed by
   the interpreter, so very long sessions are better split.
 - `rset` strings: `;` starts a comment even inside a string, and runs of blanks

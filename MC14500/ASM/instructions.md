@@ -3,10 +3,21 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.9
+# Macro / ISA documentation -- v1.10
 
 ## Changelog
-- v1.9 (this revision): documentation only. New section "Skipped instructions
+- v1.10 (this revision): the assembler is now the single-file C program
+  `asm14500.c` (v1.0; gcc, clang or tcc, no mono). New section "The assembler
+  (asm14500)": options, the optimisations `callhi` and `regs`, the register-state
+  lint, the listing with its symbol table. New macro `calllo [addr]` (the low half of
+  `call`, 34 bytes) and `call` now stores the low-address block first (same size, 51
+  bytes, lets the second `mar` load shift fewer bits). `rtn` is now used by the
+  assembler (`rtn` + `nopo 0` clears `mar`, see "Skipped instructions and RTN").
+  Previous text archived as `archive/instructions_pre_asm14500.md`; the macro file
+  before `calllo` is in git history (`call` assembles to the same size).
+  `Program.cs` (v1.1) is no longer maintained; the optimising C# draft the C program
+  was ported from is `archive/Program_v1.2.cs.txt`.
+- v1.9: documentation only. New section "Skipped instructions
   and RTN" (side effects of skipped instructions; `rtn` does not skip in the
   models); `dr` width corrected to 16 bits (15 used by the program counter).
 - v1.8: new assembler directive `rset <addr>=<value>[, ...]`
@@ -78,6 +89,72 @@ macros and the `rset` directive.
   definition -- so version history for the macro set is tracked here
   instead.
   
+# The assembler (asm14500)
+
+`asm14500.c` is one C99 file that needs only the C library. Build it with any C compiler:
+
+```
+gcc -O2 -o asm14500 asm14500.c         # Linux, macOS, MSYS2
+tcc -o asm14500.exe asm14500.c         # Windows (Tiny C Compiler)
+```
+
+The scripts under `BASIC/tools/` and `mc14500_8bitworkshop/sync.sh` build it on demand into the repository root (`asm14500`, `asm14500.exe` on Windows; both are ignored by git) with `$CC $CFLAGS` (default `gcc -O2`; use `CFLAGS=` with tcc). Run it in the folder that holds `macros.txt` (normally `MC14500/ASM`):
+
+```
+cd MC14500/ASM
+../../asm14500 interp/mcbasic.asm            # writes interp/mcbasic.bin, .txt and .lst
+../../asm14500 -verbose -noopt test_pgms/mul.asm
+```
+
+| option | effect |
+|---|---|
+| `-verbose` | the listing expands every macro into its native instructions and lists what the optimisers removed; the console lists every register-optimiser site |
+| `-noopt` | no assembler optimisation at all (the bytes are exactly those of the original assembler) |
+| `-nocallhi` | no `callhi` |
+| `-noregs` | no register optimiser |
+| `-nortn` | the register optimiser does not use `rtn` + `nopo 0` to clear `mar` |
+| `-nolint` | no warnings for `sti` / `ldi dob` that assume RR = 1 |
+| `-help` | print the options (`-h`, `--help`; every option also accepts a leading `--`) |
+
+Output, next to the source (its name up to the last `.`): `.bin` (raw ROM image, what `sim14500` and the board load), `.txt` (one hex byte per line, then a line holding one blank: `$readmemh` format) and `.lst` (below). An assembly error is printed and no file is written; the exit status is 0 for these (as with the original C# assembler) and 1 for a bad command line or an unreadable file.
+
+## Optimisations (on by default)
+
+The assembler repeats layout and analysis until the choices are stable (at most 60 rounds; if it cannot settle it assembles without them and says so). Each switch can be turned off separately, `-noopt` turns everything off. Together they take the unchanged v1.5 interpreter source from 22,375 to 20,564 bytes (-1,811) and the v1.6 source from 22,183 (`-noopt`) to 19,988, and save about 8% of the clocks, with no change to the source.
+
+- **callhi.** `call X` stores the high return-address byte in RAM[255] and the low byte in RAM[254]. When an earlier `call` in the same straight line of code already left the same high byte in RAM[255] (no label between, no instruction touching RAM[255], every callee in between a leaf), the call is assembled as `calllo X`: 17 bytes shorter. Which calls qualify depends on the final addresses (same 256-byte page), hence the iteration. Every site is reported (`Optimisation callhi line N: call X -> calllo: RAM[255] already holds $HH (stored by the call on line M); 17 bytes saved`).
+- **regs.** A forward sweep over the native instructions tracks RR and `mar` where they are known constants: it removes `ld 0` / `ldc 0` when RR already has that value, shortens `ldi mar,X` (8 shifts) to the shifts that change `mar` (a shift register: after k shifts only the k newest bits differ from the old value shifted), and starts a load with `rtn` + `nopo 0` (RTN clears `mar`) when that is shorter. State is forgotten at labels, after `jmp` (so after every call return), inside `rset`, and the instruction after `skz` is never changed. Timing caveat: instruction counts change, so a program that times itself by counting instructions must use `-noregs`.
+- **call order.** `call` loads the low address block first (see `call`): the second `mar` load is then a one-shift partial load.
+
+## Lint
+
+`sti bit,reg` (and `ldi dob,N`, which is made of it) assembles to `sto`/`stoc`, which store RR or ~RR: they mean "store this constant" only while RR = 1, and unlike `ldi mar` they do not load RR themselves. After a `call` RR is the last bit of the return address, so such code may work or fail depending on the code layout (Tholin's `test_pgms/mul.asm` had exactly this: fixed with an `ldi rr,1`). The assembler warns where such a statement is reached with RR not provably 1 (after a label that is not a jump target, after a call return or a conditional): `Warning line N: "ldi dob,0" stores a constant with sto|stoc, which needs RR=1, but RR is not known to be 1 here (...): add "ldi rr,1" before it`, and a summary line. `-nolint` silences it.
+
+## The listing (.lst)
+
+```
+; MC14500 assembler asm14500 v1.0 -- listing of interp/mcbasic.asm
+; options: verbose=off, optimise=on (callhi=on, regs=on, rtn=on)
+; ROM image: 19988 bytes ($0000-$4E13)
+; Optimisation callhi line 1071: call incip -> calllo: ... 17 bytes saved   (one line per site, then totals)
+; Optimisation regs: 1888 bytes saved: 307 redundant ld 0 / ldc 0 removed (307), ...
+;
+; (a short legend of the row formats)
+;
+equ	dob		2		0x0002        (symbol table: the built-in names, equ symbols and labels,
+equ	atom0_ret	6727		0x1A47         in definition order: name, decimal, hex)
+start:                                    (a label)
+; 0000  +17  line 12: ldi dr,main         (a macro statement: address, size, line, source)
+0000  80  sto mar                         (native rows: address, ROM byte, mnemonic)
+...
+Symbols:
+--------
+start                            $0000 label UNUSED
+main                             $01DB label USED
+```
+
+Native rows are the ROM bytes; with `-verbose` each macro statement is followed by its native rows, and `[callhi: ...]` / `[regs: -N bytes]` tags mark a statement the optimiser shortened. The closing **Symbols** section lists every user symbol with its value and whether any statement other than its definition uses it: labels first, sorted by address (ties by name), then `equ` constants sorted by value; the built-in register names are not listed.
+
 # Registers
 
 To make processing of 8-bit words possible, several 8-bit wide shift-registers exist in this MC14500 computer. Accessing them will shift in or out data one bit at a time, LSB first, allowing for bit-serial processing of data. These are:
@@ -132,7 +209,7 @@ Only `skz` skips. The CPU runs a skipped instruction as a `nopo`, but its I/O ad
 
 Do not skip over an instruction that addresses ports 1 to 4 unless that is intended. `computer.v` and `sim14500` both behave this way. Whether a real MC14500B pulses FLAG O for a skipped instruction has not been checked.
 
-On a real MC14500B the datasheet says `rtn` also skips the next instruction. Neither the CPU model in `MC14500.v` nor `sim14500` implements that skip, and no macro uses `rtn`, so nothing here depends on it. Add the skip to both models before using `rtn` to clear `mar`.
+On a real MC14500B the datasheet says `rtn` also skips the next instruction. The CPU model in `MC14500.v` does not implement that skip, and `sim14500` only does with `--rtnskip`. The assembler's register optimiser (`regs`, below) uses `rtn` to clear `mar` and always writes `rtn` followed by `nopo 0`: on the models `nopo 0` is an ordinary no-op, on a real MC14500B it is the instruction `rtn` skips, so the code is the same on both. The one visible difference is timing (`rtn` + `nopo 0` is two instructions where the removed shifts were up to eight); a program that counts instructions for a delay must be assembled with `-noregs`. `sim14500 --rtnskip` runs the same code with the datasheet behaviour; `BASIC/tools/regress.sh` (test `asm_opt`) fuzzes both.
 
 ## ldi [reg],[imm]
 
@@ -154,7 +231,7 @@ Example: `ldmi 10,0`
 
 ## rset <addr>=<value>[, <addr>=<value> ...]
 
-An assembler directive (not a macro: it needs the text of strings and chooses an order, so it lives in `Program.cs`, assembler v1.1). Initialises RAM cells in the **current page** with the fewest instructions. `ldmi` costs 18 bytes a cell (`ldi mar` 9, `ldi dob` 8, `str` 1), because every cell is shifted in completely. But `mar` and `dob` are shift registers, so after one store the next store only has to shift in as many new bits as it takes for the register to hold the next value (often fewer than eight, because the bits already in the register move along), and `sto`/`stoc` write one bit of that stream each. `rset` stores the cells in the order that needs the fewest bit-stream instructions and expands to
+An assembler directive (not a macro: it needs the text of strings and chooses an order, so it lives in the assembler, `asm14500.c`). Initialises RAM cells in the **current page** with the fewest instructions. `ldmi` costs 18 bytes a cell (`ldi mar` 9, `ldi dob` 8, `str` 1), because every cell is shifted in completely. But `mar` and `dob` are shift registers, so after one store the next store only has to shift in as many new bits as it takes for the register to hold the next value (often fewer than eight, because the bits already in the register move along), and `sto`/`stoc` write one bit of that stream each. `rset` stores the cells in the order that needs the fewest bit-stream instructions and expands to
 
 ```
 ld 0                    ; RR = 1, so sto writes a 1 and stoc a 0
@@ -175,7 +252,7 @@ Syntax: a list of `<addr>=<value>` items separated by commas; blanks are free.
 Example (the interpreter's banner: text at IBUF, CR as the end, and the interpreter pointer `IP` set to the text):
 
 ```
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.5\r"
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.6\r"
 ```
 
 The assembler prints `rset (line N): n cells in B bytes (ldmi would need 18*n)`. Measured: banner 22 cells 208 bytes (396), 64 random bytes 559 (1,152), 40 random cell/value pairs 371 (720). The order is found by a deterministic integer search (fixed seed, no floating point), so the same source always assembles to the same bytes; it is a good order, not proven the best one. Moving a table to a different start address can change the size by several percent: try a few (the banner is cheapest at IBUF itself, 208 bytes, against 214..229 for the other starts 85..105).
@@ -259,6 +336,8 @@ Backs up the address of following instruction into memory locations 255 (MSB) an
 Overwrites registers: mar, dob
 
 Example: `call a_subroutine`
+
+`call` stores the low address block (RAM[254]) first and the high block (RAM[255]) second, so the second `mar` load is a one-shift partial load. `calllo [addr]` is the same without the RAM[255] store (34 bytes): it is correct only when RAM[255] already holds the high byte of the return address. The assembler chooses it by itself (`callhi`, below); writing it by hand is accepted.
 
 ## return {addr, addr}
 

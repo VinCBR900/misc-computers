@@ -3,6 +3,12 @@
 //
 // MC14500 assembler -- v1.1
 //
+// NOTE: this C# assembler is no longer maintained. The assembler of the repository is the
+//   single-file C program asm14500.c (same source language, macros.txt and outputs; adds the
+//   callhi / register optimisations, lint, a fuller listing and the Symbols table; builds
+//   with gcc, clang or tcc). Program.cs is kept as Tholin's original plus rset; the
+//   optimising C# draft that asm14500.c was ported from is archive/Program_v1.2.cs.txt.
+//
 // USAGE (run from the folder that holds macros.txt, normally MC14500/ASM):
 //   mcs -out:asm.exe Program.cs            build with Mono (ASM.csproj builds it with .NET 7)
 //   mono asm.exe interp/mcbasic.asm        assemble

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# macrocheck.py -- v1.2
+# macrocheck.py -- v1.3
 #
 # Usage: python3 macrocheck.py <ASM dir> <old macros.txt> <new macros.txt> <case> [...]
 #   Proves a rewritten macro equivalent to its original by exhaustive
 #   simulation of the 1-bit ISA (a Python model of the MC14500 ops, the dia/dib
 #   shift registers and the 16-cell scratchpad). Each case assembles the macro
-#   with BOTH macro files through the real assembler (mono asm.exe) and
+#   with BOTH macro files through the real assembler (asm14500) and
 #   compares the observable result for every input value (and carry-in).
 #   Cases: eqli  (all 256 immediates x 256 values x dia/dib: zf only)
 #          inc dec incc decc inc_nz dec_nz incc_nz decc_nz
@@ -17,16 +17,21 @@
 #                 sub_nz (vs sub), lsr_nz (vs lsr), rrc_nz (vs rrc): all 256 values (xor/suc/sub: all 65536
 #                 dia,dib pairs) x cf in; dob and cf compared, zf ignored
 #   Scratch cells 11-13 and RR are working storage and are not compared.
-#   Env: ASMEXE (default <ASM dir>/../../asm.exe).
+#   Env: ASMEXE (default <repo>/asm14500, built from ASM/asm14500.c when missing).
 # Outputs: one PASS/FAIL line per case; exit status = number of failures.
 # Clobbers: a temp directory only.
 #
 # History:
+#   v1.3 -- reads the v1.2 assembler listing (-noopt -verbose rows "ADDR BYTE mnemonic arg");
+#           runs the native C assembler asm14500 (no mono) and stops at its Symbols section.
+#           Old version in archive/macrocheck_v1.2.py.
 #   v1.2 -- added the zf-free lsr_nz / rrc_nz cases (vs lsr / rrc).
 #   v1.1 -- added the zf-free xri_nz neg_nz xor_nz suc_nz sub_nz cases and the
 #           two-operand (dia,dib) form.
 #   v1.0 -- initial version.
 import os, subprocess, sys, tempfile, shutil
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from asmexe import asm_path
 
 ZF, CF = 8, 9
 
@@ -84,8 +89,8 @@ def assemble(asmdir, macros, body, tmp):
     shutil.copy(os.path.abspath(macros), os.path.join(tmp, 'macros.txt'))
     src = os.path.join(tmp, 't.asm')
     open(src, 'w').write('\n'.join(body) + '\nend\n')
-    exe = os.path.abspath(os.environ.get('ASMEXE', os.path.join(asmdir, '..', '..', 'asm.exe')))
-    r = subprocess.run(['mono', exe, 't.asm'], cwd=tmp, capture_output=True, text=True)
+    exe = asm_path(os.path.join(os.path.abspath(asmdir), '..'))
+    r = subprocess.run([exe, '-noopt', '-verbose', 't.asm'], cwd=tmp, capture_output=True, text=True)
     if 'rror' in r.stdout:
         raise SystemExit('assembler: ' + r.stdout)
     out = []
@@ -94,9 +99,13 @@ def assemble(asmdir, macros, body, tmp):
         if l.strip() == '' and not seen:
             seen = True
             continue
+        if l.startswith('Symbols:'):
+            break                            # the symbol table ends the listing
         if seen and l.strip():
-            p = l.split()
-            out.append((p[1], int(p[2]) if len(p) > 2 else 0))
+            if l.startswith(';') or l.rstrip().endswith(':'):
+                continue                     # comment rows (statement headers) and labels
+            p = l.split()                    # ADDR BYTE mnemonic [argument]
+            out.append((p[2], int(p[3]) if len(p) > 3 else 0))
     return out
 
 def split_chunks(lines, n_each, count):

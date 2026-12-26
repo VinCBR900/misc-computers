@@ -239,6 +239,16 @@ tfr dib,$a
 	lodb
 
 call $a
+	ldi mar,254
+	sti [next].7,dob
+	sti [next].6,dob
+	sti [next].5,dob
+	sti [next].4,dob
+	sti [next].3,dob
+	sti [next].2,dob
+	sti [next].1,dob
+	sti [next].0,dob
+	str
 	ldi mar,255
 	sti [next].14,dob
 	sti [next].13,dob
@@ -248,6 +258,9 @@ call $a
 	sti [next].9,dob
 	sti [next].8,dob
 	str
+	jmpr $a
+
+calllo $a
 	ldi mar,254
 	sti [next].7,dob
 	sti [next].6,dob

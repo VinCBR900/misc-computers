@@ -1,0 +1,1489 @@
+// REFERENCE ONLY (not maintained): the optimising C# draft that asm14500.c v1.0 was ported from; the
+// two give identical .bin/.txt output. Build with: mcs -out:asm_v12.exe Program_v1.2.cs.txt
+// Copyright (c) 2023 Tholin (89Mods), licensed under the MIT License, see LICENSE
+// Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
+//
+// MC14500 assembler -- v1.2
+//
+// USAGE (run from the folder that holds macros.txt, normally MC14500/ASM):
+//   mcs -out:asm.exe Program.cs            build with Mono (ASM.csproj builds it with .NET 7)
+//   mono asm.exe [options] interp/mcbasic.asm        assemble
+//   Options (before or after the source file name):
+//     -verbose   the listing expands every macro into its native instructions
+//     -noopt     switch all assembler optimisations off (default: callhi and regs on)
+//     -nocallhi  no callhi (see below);  -noregs  no register optimiser (see below)
+//     -nortn     the register optimiser does not use rtn + nopo 0 to clear mar
+//     -nolint    no warnings for "sti"/"ldi dob" that assume RR=1 without setting it
+//     -help      print this summary
+//   Input: one source file. A line that starts with a blank is an instruction (native,
+//   macro from macros.txt, or the rset directive); any other line is a label ("name:")
+//   or a symbol ("name equ value"); ';' starts a comment; "end" stops the assembly.
+//   Output, next to the source: <name>.bin (raw ROM image), <name>.txt (one hex byte
+//   per line, $readmemh format), <name>.lst (listing: header, symbol table, then every
+//   source statement with its address and size, native instructions as address / byte /
+//   mnemonic rows; -verbose adds the expansion of every macro; see simulator_and_assembler.md).
+//   Full description: MC14500/BASIC/tools/simulator_and_assembler.md; directive and
+//   macro reference: MC14500/ASM/instructions.md.
+//
+//   callhi optimisation (v1.2, on by default): a plain "call X" stores the 15-bit return
+//   address in RAM[255] (high byte) and RAM[254] (low byte) before jumping. When an
+//   earlier call in the same straight line of code (no label in between, no instruction
+//   that touches RAM[255], every callee in between a routine that makes no calls itself)
+//   left the same high byte in RAM[255], the high-byte store is redundant and the call is
+//   assembled as "calllo X" (macros.txt: the low-byte store only), 16 bytes shorter.
+//   Which sites qualify depends on the final addresses (same 256-byte page), so the
+//   assembler repeats layout and analysis until the choice is stable; if it cannot settle
+//   it assembles every call in full. Every optimised site is reported on the console and
+//   in the listing. A hand-written "calllo X" is accepted as is (a warning is printed when
+//   the analysis cannot prove the high byte).
+//
+//   regs optimisation (v1.2, on by default): a forward sweep over the native instructions
+//   after macro expansion tracks RR and MAR where they are known constants. It removes
+//   "ld 0"/"ldc 0" when RR already has that value, shortens an 8-shift "ldi mar,X" to the
+//   shifts that change MAR (MAR is a shift register: after k shifts only the k new bits
+//   differ from (old >> k)), and starts a load with "rtn" + "nopo 0" (RTN clears MAR in the
+//   hardware; the NOPO is the skipped slot of a real MC14500B) when that is shorter.
+//   State is forgotten at labels, after jmp (so after every call return), inside rset
+//   blocks, and the instruction after skz is never changed. Decisions depend only on
+//   constants, not on addresses. The savings are reported on the console (per site with
+//   -verbose) and in the listing. Timing caveat: a program that counts instructions for
+//   delays must be assembled with -noregs.
+//
+//   lint (v1.2): "sti bit,reg" (and "ldi dob,N", which uses it) assembles to sto/stoc, which
+//   store RR or ~RR and so mean "store this constant" only while RR=1; unlike "ldi mar" it
+//   does not load RR itself. The assembler warns where such a statement is reached with RR
+//   not provably 1 (after a call return, a conditional or a data load). RR after a call is
+//   the last return-address bit, so such code works or fails with the code layout.
+//
+// HISTORY
+//   v1.2 -- command-line options (-verbose, -noopt, -help); the listing now has a header
+//           and shows the address, size and source text of every statement (native rows:
+//           address, byte, mnemonic, argument); -verbose expands macros; the callhi
+//           optimisation; the regs optimiser (ld 0 / partial mar loads / rtn); the
+//           "sti assumes RR=1" lint; labels and equ values are recomputed after each layout.
+//           With -noopt the .bin/.txt are byte-identical to v1.1 (checked on every .asm
+//           in the repository); the .lst format changed. Old version in
+//           archive/Program_v1.1.cs.txt.
+//   v1.1 -- rset directive (RAM initialisation with the fewest instructions, see
+//           instructions.md); pass 1 appends instructions through AddInstruction.
+//           Output for sources that do not use rset is byte-identical to v1.0
+//           (checked on every .asm in MC14500/ASM). Old version in archive/Program_v1.0.cs.txt
+//           (not .cs: ASM.csproj compiles every .cs file below it).
+//   v1.0 -- the assembler as written by Tholin / 89Mods.
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace TholinStuff {
+	struct CodeLine {
+		public CodeLine(string s, int u) {
+			line = s;
+			lineNum = u;
+			nextAddress = -1;
+		}
+		public string line { get; }
+		public int lineNum { get; }
+		public int nextAddress { get; set; }
+	}
+	//One native instruction after macro expansion, as pass 4 encodes it.
+	class NatLine {
+		public string line;   //"mnemonic [argument]"
+		public int lineNum;   //source line it came from
+		public int stmt;      //index of the source statement it came from (into the statement list)
+		public string mn;     //mnemonic and argument value, filled in by the register optimiser (arg: -1 none, -2 not a number)
+		public int arg;
+		public bool sti;      //lowered from "sti": a constant store (sto/stoc) that assumes RR=1
+		public bool gen;      //added by the register optimiser (rtn + nopo 0): does not change RR
+		public NatLine(string line, int lineNum, int stmt) { this.line = line; this.lineNum = lineNum; this.stmt = stmt; }
+	}
+	class Macro {
+		private string instr;
+		public string Name { get { return instr; } }
+		private string[] args;
+		private string[] lines;
+		
+		public Macro(string def, string[] lines) {
+			string[] parts = def.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+			if(parts.Length == 0 || parts.Length > 2 || parts[0].StartsWith("$")) throw new Exception($"Invalid macro definition: {def}");
+			instr = parts[0];
+			if(parts.Length == 1) args = null;
+			else {
+				args = parts[1].Split(",");
+				for(int i = 0; i < args.Length; i++) {
+					args[i] = args[i].Trim();
+				}
+			}
+			foreach(string s in lines) {
+				if(string.IsNullOrEmpty(s.Trim())) throw new Exception($"Empty line in macro definition: {def}");
+			}
+			this.lines = lines;
+		}
+		
+		public bool Matches(string line) {
+			if(string.IsNullOrEmpty(line.Trim())) return false;
+			string[] parts = line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+			if(!parts[0].Equals(instr)) return false;
+			if(parts.Length == 1) {
+				return args == null;
+			}else {
+				if(args == null) return false;
+				string[] largs = parts[1].Split(",");
+				if(largs.Length != args.Length) return false;
+				for(int i = 0; i < args.Length; i++) {
+					if(args[i].StartsWith("$")) continue;
+					if(args[i].Equals("[inreg]")) {
+						if(string.Equals("[inreg]", largs[i], StringComparison.OrdinalIgnoreCase)) return true; //For internal use only, so macro length calculations can proceed normaly
+						if(!string.Equals("dia", largs[i], StringComparison.OrdinalIgnoreCase) && !string.Equals("dib", largs[i], StringComparison.OrdinalIgnoreCase) && !string.Equals("3", largs[i]) && !string.Equals("4", largs[i])) return false;
+						else return true;
+					}
+					if(!string.Equals(args[i], largs[i], StringComparison.OrdinalIgnoreCase)) return false;
+				}
+				return true;
+			}
+		}
+		
+		public string[] Resolve(string[] sargs, int nextAddress) {
+			if(args != null && sargs.Length != args.Length) return null;
+			if(args == null && sargs.Length != 0) return null;
+			Dictionary<string, string> dargs = new Dictionary<string, string>();
+			if(args != null) for(int i = 0; i < args.Length; i++) {
+				string key = args[i];
+				if(key.StartsWith("$")) key = key.Substring(1);
+				dargs.Add(key, sargs[i]);
+			}
+			
+			string[] res = new string[lines.Length];
+			for(int i = 0; i < lines.Length; i++) {
+				string line = lines[i];
+				string[] parts = line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+				res[i] = parts[0];
+				if(parts.Length != 1) {
+					parts = parts[1].Split(",");
+					for(int j = 0; j < parts.Length; j++) {
+						string part = parts[j];
+						if(part.StartsWith("$")) {
+							string key = part.Substring(1);
+							if(key.Contains('.')) {
+								string[] keyParts = key.Split('.');
+								if(keyParts.Length != 2) return null;
+								if(!dargs.ContainsKey(keyParts[0])) return null;
+								uint val = uint.Parse(dargs[keyParts[0]]);
+								uint bit;
+								bool inv = keyParts[1].EndsWith("!");
+								if(inv) keyParts[1] = keyParts[1].Substring(0, keyParts[1].Length - 1);
+								if(!uint.TryParse(keyParts[1], out bit)) return null;
+								val >>= (int)bit;
+								val &= 1;
+								if(inv) val ^= 1;
+								part = val.ToString();
+							}else {
+								if(!dargs.ContainsKey(key)) return null;
+								part = dargs[key];
+							}
+						} else if(part.Equals("[inreg]")) {
+							string reg = dargs[part];
+							if(string.Equals("dia", reg, StringComparison.OrdinalIgnoreCase) || string.Equals("3", reg)) part = "3";
+							else if(string.Equals("dib", reg, StringComparison.OrdinalIgnoreCase) || string.Equals("4", reg)) part = "4";
+							else return null;
+						} else if(part.StartsWith("[next]")) {
+							if(nextAddress == -1) {
+								Console.WriteLine("Unexpected error resolving [next]! This shouldn’t be happening, please report a bug!");
+								return null;
+							}
+							if(part.Contains('.')) {
+								int a = nextAddress;
+								string[] keyParts = part.Split('.');
+								if(keyParts.Length != 2) return null;
+								uint bit;
+								if(!uint.TryParse(keyParts[1], out bit)) return null;
+								a >>= (int)bit;
+								a &= 1;
+								part = a.ToString();
+							}else part = nextAddress.ToString();
+						}
+						if(j == 0) res[i] += " ";
+						res[i] += part;
+						if(j != parts.Length - 1) res[i] += ",";
+					}	
+				}
+			}
+			return res;
+		}
+		
+		public int GetLength() {
+			return lines.Length;
+		}
+		
+		public string[] GetLines() {
+			return this.lines;
+		}
+	}
+	class MC14500ASM {
+        private static string[] invalidLabelStarts = {"0","1","2","3","4","5","6","7","8","9",".","$"};
+        private static char[] invalidLabelSymbols = {'-', '+', '*', '/', '>', '<', ',', '\\', '\'', '%', '.', '$'};
+        
+        private static string[] reservedSymbols = {"mar", "rr", "dob", "dr", "dia", "dib", "zf", "cf"};
+		
+		private List<Macro> macros = new List<Macro>();
+		
+		//Options (set by Main)
+		public bool optimise = true;
+		public bool verbose = false;
+		public bool lint = true;
+		
+		//Pass 1 bookkeeping used by the layout, the optimiser and the listing
+		private List<uint> lens = new List<uint>();                                       //expanded length of lines[i]
+		private List<KeyValuePair<string, int>> labelDefs = new List<KeyValuePair<string, int>>(); //label, index of the line it precedes
+		private HashSet<string> labelNames = new HashSet<string>();
+		private List<KeyValuePair<string, string>> equDeps = new List<KeyValuePair<string, string>>(); //equ defined as another label
+		private HashSet<int> rsetStarts = new HashSet<int>();                             //index of the first generated line of each rset
+		private Dictionary<int, string> stmtKind = new Dictionary<int, string>();         //source line number -> native / macro / rset
+		private Dictionary<int, string> optNote = new Dictionary<int, string>();          //source line number -> optimisation note
+		private List<string> optReport = new List<string>();                              //console / listing report lines
+		private int callhiSites = 0;
+		private uint callhiSaved = 0;
+		
+		public MC14500ASM() {
+			string[] lines = File.ReadAllLines("macros.txt");
+			bool inMacro = false;
+			string macroDef = "$";
+			List<string> macroLines = new List<string>();
+			for(int i = 0; i < lines.Length + 1; i++) {
+				string line = i == lines.Length ? "" : lines[i];
+				if(!line.StartsWith("\t")) {
+					if(inMacro) {
+						string[] macroLinesArr = new string[macroLines.Count];
+						for(int j = 0; j < macroLines.Count; j++) macroLinesArr[j] = macroLines[j];
+						macroLines.Clear();
+						macros.Add(new Macro(macroDef, macroLinesArr));
+						inMacro = false;
+					}else if(!string.IsNullOrEmpty(line.Trim())) {
+						macroDef = line;
+						inMacro = true;
+					}
+				}else {
+					if(inMacro) macroLines.Add(line.Trim());
+				}
+			}
+		}
+		
+		private static bool ParseNum(string s, out uint res) {
+			uint temp;
+			if(s.StartsWith("0b")) {
+				s = s.Substring(2);
+				temp = 0;
+				for(int i = 0; i < s.Length; i++) {
+					temp <<= 1;
+					char c = s[i];
+					if(c == '1') temp += 1;
+					else if(c != '0') {
+						res = 0;
+						return false;
+					}
+				}
+				res = temp;
+				return true;
+			}else if(s.StartsWith("0x")) {
+				s = s.Substring(2);
+				bool a = uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out temp);
+				if(!a) res = 0;
+				else res = temp;
+				return a;
+			}else if(s.StartsWith('\'')) {
+				if(s.Length != 3 || s[2] != '\'') {
+					res = 0;
+					return false;
+				}
+				res = s[1];
+				return true;
+			}else {
+				bool a = uint.TryParse(s, System.Globalization.NumberStyles.None, null, out temp);
+				if(!a) res = 0;
+				else res = temp;
+				return a;
+			}
+		}
+		
+		//Might makes this more complex in the future
+		private static bool ParseInstrArg(string s, Dictionary<string, uint> symbolTable, out uint res) {
+			uint a;
+			if(ParseNum(s, out a)) {
+				res = a;
+				return true;
+			}
+			if(symbolTable.ContainsKey(s)) {
+				res = symbolTable[s];
+				return true;
+			}
+			res = 0;
+			return false;
+		}
+		
+		private static bool IsReservedSymbol(string s) {
+			foreach(string sym in reservedSymbols) {
+				if(string.Equals(sym, s, StringComparison.OrdinalIgnoreCase)) return true;
+			}
+			return false;
+		}
+		
+		private uint GetMacroLengthRecursive(Macro m) {
+			uint count = 0;
+			foreach(string s in m.GetLines()) {
+				bool hasMatch = false;
+				foreach(Macro m2 in macros) {
+					if(m2.Matches(s)) {
+						hasMatch = true;
+						count += GetMacroLengthRecursive(m2);
+						break;
+					}
+				}
+				if(!hasMatch) count++;
+			}
+			return count;
+		}
+		
+		//Pass 1 helper: append one source instruction line and advance the address counter by its (macro-expanded) length.
+		private void AddInstruction(List<CodeLine> lines, ref uint ptr, string line, int lineNum) {
+			CodeLine cl = new CodeLine(line, lineNum);
+			if(lines.Count != 0) {
+				CodeLine prev = lines[lines.Count - 1];
+				prev.nextAddress = (int)ptr;
+				lines[lines.Count - 1] = prev;
+			}
+			lines.Add(cl);
+			bool hasMatch = false;
+			uint len = 1;
+			foreach(Macro m in macros) {
+				if(m.Matches(line)) {
+					hasMatch = true;
+					len = GetMacroLengthRecursive(m);
+					break;
+				}
+			}
+			ptr += len;
+			lens.Add(len);
+			if(!stmtKind.ContainsKey(lineNum)) stmtKind[lineNum] = hasMatch ? "macro" : "native";
+		}
+		
+		//Expanded length in bytes of one source statement (macro length, or 1 for a native instruction).
+		private uint LineLength(string line) {
+			foreach(Macro m in macros) if(m.Matches(line)) return GetMacroLengthRecursive(m);
+			return 1;
+		}
+		
+		/*
+		 * rset -- initialise RAM cells with the fewest instructions.
+		 *
+		 *   rset <addr>=<value>[, <addr>=<value> ...]
+		 *     <addr>   number, 0x.. / 0b.. number, 'c' character or equ symbol, 0..255
+		 *     <value>  the same kind of constant (one byte), or a "string": its bytes go
+		 *              to <addr>, <addr>+1, ... Escapes in strings: \" \\ \r \n \t \0 \xHH.
+		 *              (Comments start at the first ';' and runs of blanks collapse to one,
+		 *              even inside a string: write \x3B for ';' and \x20 for extra blanks.)
+		 *   e.g.  rset IPLO=85, IPHI=0, 85="PR\"MC14500 pBASIC V1.1\r"
+		 *
+		 * Why: ldmi costs 18 bytes per cell (9 for ldi mar, 8 for ldi dob, 1 for str), but
+		 * mar and dob are shift registers, so after one store the next one only needs the
+		 * bits that differ from what is already shifted in. rset therefore stores the cells
+		 * in whatever order needs the fewest bit-stream instructions (sto/stoc mar and
+		 * sto/stoc dob, 1 byte per bit) plus one nopf per cell, and a single ld 0 up front.
+		 * The order is chosen by a deterministic integer search (no floating point, fixed
+		 * seed), so the same source always assembles to the same bytes; it is a heuristic,
+		 * not proven optimal.
+		 *
+		 * Requirements/effects: IEN and OEN must be 1 (after setup); writes the CURRENT RAM
+		 * page; clobbers RR (left 1), mar and dob. Addresses must be distinct. The expansion
+		 * contains only native instructions, so its size never depends on later labels.
+		 */
+		private static uint BitRev8(uint x) {
+			uint r = 0;
+			for(int i = 0; i < 8; i++) if((x & (1u << i)) != 0) r |= 0x80u >> i;
+			return r;
+		}
+		
+		//Fewest bits k to shift into an 8-bit shift register holding p so that it holds t.
+		private static int ShiftBits(uint p, uint t) {
+			for(int k = 0; k < 8; k++) if((p & (0xFFu >> k)) == (t >> k)) return k;
+			return 8;
+		}
+		
+		private static bool ParseConst(string s, Dictionary<string, uint> symbolTable, out uint val) {
+			if(!s.StartsWith("'")) s = s.ToLower();
+			return ParseInstrArg(s, symbolTable, out val);
+		}
+		
+		private static List<string> ExpandRset(string argText, Dictionary<string, uint> symbolTable, int lineNum) {
+			//Split at top-level commas (not inside "strings" or 'c' literals).
+			List<string> items = new List<string>();
+			StringBuilder cur = new StringBuilder();
+			bool inStr = false;
+			for(int p = 0; p < argText.Length; p++) {
+				char ch = argText[p];
+				if(inStr) {
+					cur.Append(ch);
+					if(ch == '\\' && p + 1 < argText.Length) cur.Append(argText[++p]);
+					else if(ch == '"') inStr = false;
+				}else if(ch == '"') {
+					inStr = true;
+					cur.Append(ch);
+				}else if(ch == '\'' && p + 2 < argText.Length && argText[p + 2] == '\'') {
+					cur.Append(argText, p, 3);
+					p += 2;
+				}else if(ch == ',') {
+					items.Add(cur.ToString().Trim());
+					cur.Clear();
+				}else cur.Append(ch);
+			}
+			if(inStr) {
+				Console.WriteLine($"Error on line {lineNum}: rset: unterminated string.");
+				return null;
+			}
+			items.Add(cur.ToString().Trim());
+			
+			List<uint> addrs = new List<uint>();
+			List<uint> vals = new List<uint>();
+			HashSet<uint> seen = new HashSet<uint>();
+			foreach(string item in items) {
+				int eq = item.IndexOf('=');
+				if(eq <= 0 || eq == item.Length - 1) {
+					Console.WriteLine($"Error on line {lineNum}: rset: expected <addr>=<value>, got \"{item}\".");
+					return null;
+				}
+				uint addr;
+				if(!ParseConst(item.Substring(0, eq).Trim(), symbolTable, out addr) || addr > 255) {
+					Console.WriteLine($"Error on line {lineNum}: rset: bad address \"{item.Substring(0, eq).Trim()}\" (need 0..255).");
+					return null;
+				}
+				string v = item.Substring(eq + 1).Trim();
+				List<uint> bytes = new List<uint>();
+				if(v.StartsWith("\"")) {
+					if(v.Length < 2 || !v.EndsWith("\"")) {
+						Console.WriteLine($"Error on line {lineNum}: rset: text after the closing quote of a string.");
+						return null;
+					}
+					for(int p = 1; p < v.Length - 1; p++) {
+						char ch = v[p];
+						if(ch == '"') {
+							Console.WriteLine($"Error on line {lineNum}: rset: unescaped quote inside a string (use \\\").");
+							return null;
+						}
+						if(ch != '\\') {
+							if(ch > 255) {
+								Console.WriteLine($"Error on line {lineNum}: rset: character outside 0..255 in a string.");
+								return null;
+							}
+							bytes.Add(ch);
+							continue;
+						}
+						if(++p >= v.Length - 1) {
+							Console.WriteLine($"Error on line {lineNum}: rset: dangling backslash in a string.");
+							return null;
+						}
+						char e = v[p];
+						if(e == 'r') bytes.Add(13);
+						else if(e == 'n') bytes.Add(10);
+						else if(e == 't') bytes.Add(9);
+						else if(e == '0') bytes.Add(0);
+						else if(e == '"' || e == '\\') bytes.Add(e);
+						else if(e == 'x' && p + 2 < v.Length) {
+							uint h;
+							if(!uint.TryParse(v.Substring(p + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out h)) {
+								Console.WriteLine($"Error on line {lineNum}: rset: bad \\x escape in a string.");
+								return null;
+							}
+							bytes.Add(h);
+							p += 2;
+						}else {
+							Console.WriteLine($"Error on line {lineNum}: rset: unknown escape \\{e} in a string.");
+							return null;
+						}
+					}
+				}else {
+					uint val;
+					if(!ParseConst(v, symbolTable, out val) || val > 255) {
+						Console.WriteLine($"Error on line {lineNum}: rset: bad value \"{v}\" (need 0..255 or a \"string\").");
+						return null;
+					}
+					bytes.Add(val);
+				}
+				for(int b = 0; b < bytes.Count; b++) {
+					uint a = addr + (uint)b;
+					if(a > 255) {
+						Console.WriteLine($"Error on line {lineNum}: rset: string runs past address 255.");
+						return null;
+					}
+					if(!seen.Add(a)) {
+						Console.WriteLine($"Error on line {lineNum}: rset: address {a} given more than once.");
+						return null;
+					}
+					addrs.Add(a);
+					vals.Add(bytes[b]);
+				}
+			}
+			int n = addrs.Count;
+			if(n == 0) {
+				Console.WriteLine($"Error on line {lineNum}: rset: nothing to store.");
+				return null;
+			}
+			
+			//Physical shift-register contents: the first bit shifted in ends up in the top stage, so bit-reversed.
+			uint[] pa = new uint[n];
+			uint[] pv = new uint[n];
+			for(int k = 0; k < n; k++) {
+				pa[k] = BitRev8(addrs[k]);
+				pv[k] = BitRev8(vals[k]);
+			}
+			int[,] c = new int[n, n];
+			for(int a = 0; a < n; a++) for(int b = 0; b < n; b++) c[a, b] = ShiftBits(pa[a], pa[b]) + ShiftBits(pv[a], pv[b]) + 1;
+			int[] order = OrderStores(c, n);
+			
+			List<string> res = new List<string>();
+			res.Add("ld 0"); //RR = 1: sto writes a 1, stoc a 0
+			uint curA = 0, curV = 0;
+			for(int k = 0; k < n; k++) {
+				int idx = order[k];
+				int ka = k == 0 ? 8 : ShiftBits(curA, pa[idx]);
+				int kv = k == 0 ? 8 : ShiftBits(curV, pv[idx]);
+				for(int b = ka - 1; b >= 0; b--) res.Add(((pa[idx] >> b) & 1) != 0 ? "sto mar" : "stoc mar");
+				for(int b = kv - 1; b >= 0; b--) res.Add(((pv[idx] >> b) & 1) != 0 ? "sto dob" : "stoc dob");
+				res.Add("nopf");
+				curA = pa[idx];
+				curV = pv[idx];
+			}
+			Console.WriteLine($"rset (line {lineNum}): {n} cells in {res.Count} bytes (ldmi would need {18 * n}).");
+			return res;
+		}
+		
+		private static int PathCost(int[,] c, int[] o) {
+			int t = 0;
+			for(int i = 0; i + 1 < o.Length; i++) t += c[o[i], o[i + 1]];
+			return t;
+		}
+		
+		//Cheapest-found visiting order: threshold accepting with a fixed-seed integer PRNG, then a greedy polish.
+		private static int[] OrderStores(int[,] c, int n) {
+			int[] best = new int[n];
+			for(int i = 0; i < n; i++) best[i] = i;
+			if(n < 3) return best;
+			int bestCost = PathCost(c, best);
+			uint rng = 0x2545F491;
+			int iters = 20000 + 2500 * n;
+			for(int restart = 0; restart < 8; restart++) {
+				int[] o = new int[n];
+				for(int i = 0; i < n; i++) o[i] = i;
+				for(int i = n - 1; i > 0 && restart > 0; i--) { //Fisher-Yates, skipped for the first (identity) start
+					rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+					int j = (int)(rng % (uint)(i + 1));
+					int t = o[i]; o[i] = o[j]; o[j] = t;
+				}
+				int curCost = PathCost(c, o);
+				for(int it = 0; it < iters; it++) {
+					int thr = (int)((long)3 * (iters - it) / iters);
+					rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+					int a = (int)(rng % (uint)n);
+					rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+					int b = (int)(rng % (uint)n);
+					if(a == b) continue;
+					int[] nw = (int[])o.Clone();
+					if((rng & 0x100) != 0) { int t = nw[a]; nw[a] = nw[b]; nw[b] = t; }
+					else { int t = nw[a]; if(a < b) Array.Copy(nw, a + 1, nw, a, b - a); else Array.Copy(nw, b, nw, b + 1, a - b); nw[b] = t; }
+					int nc = PathCost(c, nw);
+					if(nc <= curCost + thr) { o = nw; curCost = nc; }
+					if(curCost < bestCost) { bestCost = curCost; best = (int[])o.Clone(); }
+				}
+			}
+			//Polish: repeat the best single swap/insertion moves until none improves.
+			bool improved = true;
+			while(improved) {
+				improved = false;
+				for(int a = 0; a < n; a++) for(int b = 0; b < n; b++) {
+					if(a == b) continue;
+					int[] nw = (int[])best.Clone();
+					int t = nw[a];
+					if(a < b) Array.Copy(nw, a + 1, nw, a, b - a); else Array.Copy(nw, b, nw, b + 1, a - b);
+					nw[b] = t;
+					int nc = PathCost(c, nw);
+					if(nc < bestCost) { best = nw; bestCost = nc; improved = true; }
+				}
+			}
+			return best;
+		}
+		
+		//---------------------------------------------------------------------------------
+		// Layout, call optimisation (callhi) and listing (v1.2)
+		//---------------------------------------------------------------------------------
+		
+		//Splits one (lower-case) source statement into its name and its operands.
+		private static void ParseStmt(string line, out string name, out string[] args) {
+			string[] p = line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+			name = p.Length > 0 ? p[0] : "";
+			args = p.Length > 1 ? p[1].Split(',') : new string[0];
+		}
+		
+		private static bool IsCallName(string n) { return n == "call" || n == "calllo" || n == "calls" || n == "callb"; }
+		private static bool IsTerminator(string n) { return n == "jmp" || n == "jmpr" || n == "return" || n == "returnb"; }
+		private static bool IsCondJump(string n) { return n == "jz" || n == "jnz" || n == "jc" || n == "jnc"; }
+		
+		//Recomputes the address of every statement from the current lengths, the nextAddress of every
+		//CodeLine (what [next] means in a macro) and the value of every label and of every equ that names
+		//an address.
+		private void Layout(List<CodeLine> lines, Dictionary<string, uint> symbolTable) {
+			uint[] addr = new uint[lines.Count + 1];
+			uint a = 0;
+			for(int i = 0; i < lines.Count; i++) { addr[i] = a; a += lens[i]; }
+			addr[lines.Count] = a;
+			for(int i = 0; i < lines.Count; i++) { CodeLine cl = lines[i]; cl.nextAddress = (int)addr[i + 1]; lines[i] = cl; }
+			foreach(KeyValuePair<string, int> d in labelDefs) symbolTable[d.Key] = addr[d.Value];
+			foreach(KeyValuePair<string, string> d in equDeps) symbolTable[d.Key] = symbolTable[d.Value];
+		}
+		
+		//True if one of the operands is a number or an equ symbol with the value 255 (a RAM cell the call
+		//macros use). Labels and equ symbols that name addresses are skipped: their value depends on the layout.
+		private bool Mentions255(string[] args, Dictionary<string, uint> symbolTable) {
+			foreach(string a in args) {
+				if(labelNames.Contains(a) || addrDependent.Contains(a) || IsReservedSymbol(a)) continue;
+				uint v;
+				if(ParseInstrArg(a, symbolTable, out v) && v == 255) return true;
+			}
+			return false;
+		}
+		
+		private HashSet<string> addrDependent = new HashSet<string>();     //equ symbols whose value is (derived from) a label
+		private Dictionary<string, bool> preserveCache = new Dictionary<string, bool>();
+		
+		//True when the routine that starts at <label> provably leaves RAM[255] alone: following every path from
+		//the label (conditional jumps both ways, jmp/jmpr to a label, a bare jump to the label loaded by the
+		//last "ldi dr,label"), no call, calls, callb, enter, leave, no operand 255 and no rset is met. Anything the walk cannot
+		//follow (a jump to a number, a bare jump with no known target) counts as "may write".
+		private bool Preserves255(string label, List<CodeLine> lines, Dictionary<string, uint> symbolTable, Dictionary<string, int> labelIdx) {
+			bool cached;
+			if(preserveCache.TryGetValue(label, out cached)) return cached;
+			bool ok = true;
+			int start;
+			if(!labelIdx.TryGetValue(label, out start)) ok = false;
+			else {
+				HashSet<int> seen = new HashSet<int>();
+				Stack<int> work = new Stack<int>();
+				work.Push(start);
+				while(ok && work.Count > 0) {
+					int i = work.Pop();
+					string curDr = null;
+					while(ok && i < lines.Count && !seen.Contains(i)) {
+						seen.Add(i);
+						string name; string[] args;
+						ParseStmt(lines[i].line, out name, out args);
+						bool isReturn = name == "return" || name == "returnb";
+						if(IsCallName(name) || name == "enter" || name == "leave" || rsetStarts.Contains(i)) { ok = false; break; }
+						if(!isReturn && !IsCondJump(name) && !IsTerminator(name) && Mentions255(args, symbolTable)) { ok = false; break; }
+						if(name == "ldi" && args.Length == 2 && args[0] == "dr") { curDr = args[1]; i++; continue; }
+						if(IsCondJump(name) || IsTerminator(name)) {
+							if(!isReturn) {
+								string target = args.Length == 1 ? args[0] : (args.Length == 0 ? curDr : null);
+								if(target == null || !labelIdx.ContainsKey(target)) { ok = false; break; }
+								work.Push(labelIdx[target]);
+								curDr = target;
+							}
+							if(IsTerminator(name)) break;
+						}
+						i++;
+					}
+				}
+			}
+			preserveCache[label] = ok;
+			return ok;
+		}
+		
+		//Rewrites statement i between "call X" (lo = false) and "calllo X" (lo = true) and updates its length.
+		private void SetCallForm(List<CodeLine> lines, int i, bool lo) {
+			string name; string[] args;
+			ParseStmt(lines[i].line, out name, out args);
+			string want = lo ? "calllo" : "call";
+			if(name == want) return;
+			string text = want + " " + string.Join(",", args);
+			CodeLine cl = new CodeLine(text, lines[i].lineNum);
+			cl.nextAddress = lines[i].nextAddress;
+			lines[i] = cl;
+			lens[i] = LineLength(text);
+		}
+		
+		//One forward scan over the statements in the current layout. Tracks which high byte RAM[255] is known to
+		//hold (-1 = unknown). A call whose return address has that high byte needs no high-byte store.
+		//Returns, per statement, whether it should be assembled as calllo. Manual calllo statements are trusted;
+		//one whose high byte cannot be proven adds a warning.
+		private bool[] ScanCalls(List<CodeLine> lines, Dictionary<string, uint> symbolTable, Dictionary<string, int> labelIdx, HashSet<int> labelIdxSet, bool[] forbid, bool[] manual, int[] setBy, List<string> warns) {
+			bool[] want = new bool[lines.Count];
+			int known = -1;
+			int by = 0;
+			for(int i = 0; i < lines.Count; i++) {
+				if(labelIdxSet.Contains(i) || rsetStarts.Contains(i)) known = -1;
+				string name; string[] args;
+				ParseStmt(lines[i].line, out name, out args);
+				if(name == "call" || name == "calllo") {
+					int hiNext = (lines[i].nextAddress >> 8) & 0x7F;
+					if(manual[i]) {
+						want[i] = true;
+						if(known != hiNext) { warns.Add($"Warning on line {lines[i].lineNum}: calllo, but RAM[255] is not known to hold ${hiNext:X2} here (assembled as written)."); known = -1; }
+					}else if(known == hiNext && !forbid[i]) {
+						want[i] = true;
+						setBy[i] = by;
+					}else {
+						known = hiNext;
+						by = lines[i].lineNum;
+					}
+					if(args.Length != 1 || !Preserves255(args[0], lines, symbolTable, labelIdx)) known = -1;
+				}else if(name == "calls" || name == "callb") {
+					if(args.Length < 1 || !Preserves255(args[0], lines, symbolTable, labelIdx) || Mentions255(args, symbolTable)) known = -1;
+				}else if(name == "enter" || name == "leave" || IsTerminator(name)) {
+					known = -1;
+				}else if(!IsCondJump(name) && Mentions255(args, symbolTable)) {
+					known = -1;
+				}
+			}
+			return want;
+		}
+		
+		//Finds the macro (first match in macros.txt order) that a statement line invokes, or null for a native or built-in line.
+		private Dictionary<string, List<Macro>> macroIdx = null;
+		private Macro FindMacro(string line) {
+			if(macroIdx == null) {
+				macroIdx = new Dictionary<string, List<Macro>>();
+				foreach(Macro m in macros) {
+					if(!macroIdx.ContainsKey(m.Name)) macroIdx[m.Name] = new List<Macro>();
+					macroIdx[m.Name].Add(m);
+				}
+			}
+			string[] parts = line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+			if(parts.Length == 0) return null;
+			List<Macro> cand;
+			if(!macroIdx.TryGetValue(parts[0], out cand)) return null;
+			foreach(Macro m in cand) if(m.Matches(line)) return m;
+			return null;
+		}
+
+		//Expands one statement into native instruction lines: a macro is expanded recursively (what pass 2 did), then the
+		//built-ins "ldi rr,0/1" and "sti bit,reg" become ld/ldc and sto/stoc (what pass 3 did). nextAddress is what [next]
+		//means in a top-level macro (-1 inside a nested one). Returns false after printing an error message.
+		private bool ExpandStmt(string line, int lineNum, int nextAddress, int stmt, Dictionary<string, uint> symbolTable, List<NatLine> outList) {
+			if(string.IsNullOrEmpty(line)) return true;
+			Macro m = FindMacro(line);
+			string[] parts = line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+			if(m != null) {
+				string[] res = null;
+				if(parts.Length == 2) {
+					string[] margs = parts[1].Split(",");
+					string[] sargs = new string[margs.Length];
+					for(int j = 0; j < sargs.Length; j++) {
+						if(IsReservedSymbol(margs[j])) sargs[j] = margs[j];
+						else {
+							uint ival;
+							if(!ParseInstrArg(margs[j], symbolTable, out ival)) {
+								Console.WriteLine($"Error on line {lineNum}: Invalid expression \"{margs[j]}\".");
+								return false;
+							}
+							sargs[j] = ival.ToString();
+						}
+					}
+					res = m.Resolve(sargs, nextAddress);
+				}else {
+					res = m.Resolve(new string[0], nextAddress);
+				}
+				if(res == null) {
+					Console.WriteLine($"Error on line {lineNum}: Error expanding macro.");
+					return false;
+				}
+				foreach(string r in res) if(!ExpandStmt(r, lineNum, -1, stmt, symbolTable, outList)) return false;
+				return true;
+			}
+			string text = line;
+			bool isSti = false;
+			if(parts[0].Equals("ldi") && parts.Length == 2) {
+				string[] a = parts[1].Split(",");
+				if(string.Equals(a[0], "rr", StringComparison.OrdinalIgnoreCase)) {
+					if(a.Length != 2) {
+						Console.WriteLine($"Error on line {lineNum}: Expected exactly one argument to instruction");
+						return false;
+					}
+					uint val;
+					if(!ParseInstrArg(a[1], symbolTable, out val)) {
+						Console.WriteLine($"Error on line {lineNum}: Invalid expression \"{a[1]}\".");
+						return false;
+					}
+					if(val == 0) text = "ldc 0";
+					else if(val == 1) text = "ld 0";
+					else {
+						Console.WriteLine($"Error on line {lineNum}: Instruction argument does not resolve to 0 or 1.");
+						return false;
+					}
+				}
+			}else if(parts[0].Equals("sti")) {
+				if(parts.Length != 2) {
+					Console.WriteLine($"Error on line {lineNum}: Expected exactly two arguments to instruction 'sti'");
+					return false;
+				}
+				string[] a = parts[1].Split(",");
+				uint val;
+				if(!ParseInstrArg(a[0], symbolTable, out val)) {
+					Console.WriteLine($"Error on line {lineNum}: Invalid expression \"{a[0]}\".");
+					return false;
+				}
+				if(a.Length != 2) {
+					Console.WriteLine($"Error on line {lineNum}: Expected exactly two arguments to instruction 'sti'");
+					return false;
+				}
+				isSti = true;
+				if(val == 0) text = $"stoc {a[1]}";
+				else if(val == 1) text = $"sto {a[1]}";
+				else {
+					Console.WriteLine($"Error on line {lineNum}: First instruction argument does not resolve to 0 or 1.");
+					return false;
+				}
+			}
+			NatLine nl = new NatLine(text, lineNum, stmt);
+			nl.sti = isSti;
+			outList.Add(nl);
+			return true;
+		}
+
+		//Expands every statement in the current layout into the native instruction list.
+		private bool ExpandAll(List<CodeLine> lines, Dictionary<string, uint> symbolTable, List<NatLine> outList) {
+			outList.Clear();
+			for(int i = 0; i < lines.Count; i++)
+				if(!ExpandStmt(lines[i].line, lines[i].lineNum, lines[i].nextAddress, i, symbolTable, outList)) return false;
+			return true;
+		}
+
+		/*
+		 * Register optimiser ("regs"). One forward sweep over the native instructions that tracks what RR and mar hold
+		 * and removes work that changes nothing:
+		 *   - "ld 0" / "ldc 0" (ldi rr,1 / ldi rr,0) when RR already holds that value;
+		 *   - the part of an "ldi mar,X" (eight sto/stoc mar) that is not needed: mar is a shift register (the
+		 *     first bit shifted in ends up as bit 0), so when mar holds M, X is reached by shifting in only the top k
+		 *     bits of X, for the smallest k with (M >> k) == (X & (2^(8-k) - 1)); k = 0 means mar already holds X;
+		 *   - or, when cheaper, "rtn" + "nopo 0" (2 bytes, clears mar) followed by the shifts for X's bits above its
+		 *     trailing zeros. A real MC14500B skips the instruction after RTN, the models in this repository do not;
+		 *     the nopo 0 makes both behave the same. Switched off by -nortn.
+		 * The tracked state is forgotten at every label, after every unconditional jmp (this includes the return point of
+		 * every call), in rset blocks, after ien/oen with an address other than 0, and for the one instruction after an
+		 * skz (it may be skipped): that instruction is never changed. Only the instructions this pass removes are
+		 * affected, so timing-critical code that does not repeat a load (the UART macros) is unchanged; a program that
+		 * relies on the instruction count of a redundant load for timing must be assembled with -noregs.
+		 * Decisions depend only on constants, never on addresses, so they are the same in every layout iteration.
+		 */
+		private bool optCallhi = true;       //callhi optimisation (needs optimise)
+		private bool optRegs = true;         //register optimiser (needs optimise)
+		private bool optRtn = true;          //register optimiser may clear mar with rtn
+		private Dictionary<int, List<string>> regNotes = new Dictionary<int, List<string>>();   //source line -> what was removed there
+		private Dictionary<int, int> regSaved = new Dictionary<int, int>();                      //source line -> bytes saved there
+		private int rLd0, rBLd0, rPart, rBPart, rRtn, rBRtn, rDead, rBDead;
+
+		private static bool IsRrOp(string mn) { return mn == "ld" || mn == "ldc" || mn == "and" || mn == "andc" || mn == "or" || mn == "orc" || mn == "xnor"; }
+
+		private void RegNote(int lineNum, string text, int saved) {
+			List<string> l;
+			if(!regNotes.TryGetValue(lineNum, out l)) { l = new List<string>(); regNotes[lineNum] = l; regSaved[lineNum] = 0; }
+			l.Add(text);
+			regSaved[lineNum] += saved;
+		}
+
+		private List<NatLine> Peephole(List<NatLine> nat, Dictionary<string, uint> symbolTable, HashSet<int> labelStmts, bool[] opaque) {
+			regNotes.Clear(); regSaved.Clear();
+			rLd0 = rBLd0 = rPart = rBPart = rRtn = rBRtn = rDead = rBDead = 0;
+			int n = nat.Count;
+			for(int k = 0; k < n; k++) {
+				NatLine c = nat[k];
+				string[] pp = c.line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+				c.mn = pp.Length > 0 ? pp[0] : "";
+				c.arg = -1;
+				if(pp.Length == 2) { uint v; c.arg = (ParseInstrArg(pp[1], symbolTable, out v) && v <= 15) ? (int)v : -2; }
+				else if(pp.Length > 2) c.arg = -2;
+			}
+			List<NatLine> res = new List<NatLine>(n + 16);
+			int rr = -1, mar = -1;     //-1 = unknown
+			int prot = 0;              //1: the next instruction follows an skz that may skip it, 2: one that always skips it
+			int lastStmt = -1;
+			int p = 0;
+			while(p < n) {
+				NatLine c = nat[p];
+				if(c.stmt != lastStmt) {
+					lastStmt = c.stmt;
+					if(opaque[c.stmt] || labelStmts.Contains(c.stmt)) { rr = -1; mar = -1; }
+				}
+				int cur = prot;
+				prot = 0;
+				string mn = c.mn;
+				if(opaque[c.stmt]) { res.Add(c); p++; continue; }
+				if(cur != 0) {
+					//the instruction after an skz (or rtn): kept as it is; what it does to the state is uncertain
+					res.Add(c); p++;
+					if(cur == 1) {
+						if(IsRrOp(mn)) rr = -1;
+						else if((mn == "sto" || mn == "stoc") && c.arg != 1 && c.arg != -1) { }
+						else if(mn == "sto" || mn == "stoc") mar = -1;
+						else if(mn == "rtn") mar = -1;
+						else if(mn == "skz") { rr = -1; mar = -1; prot = 1; }
+						else if(mn == "jmp" || mn == "nopo" || mn == "nopf") { }          //a conditional jump: the fall-through keeps the state
+						else if((mn == "ien" || mn == "oen") && c.arg == 0) { }
+						else { rr = -1; mar = -1; }
+					}
+					continue;
+				}
+				if(mn == "ld" || mn == "ldc") {
+					if(c.arg == 0) {
+						int want = mn == "ld" ? 1 : 0;
+						if(rr == want) {
+							rLd0++; rBLd0++;
+							RegNote(c.lineNum, $"removed {mn} 0: RR already {want}", 1);
+							p++;
+							continue;
+						}
+						rr = want;
+					}else rr = -1;
+					res.Add(c); p++;
+					continue;
+				}
+				if(IsRrOp(mn)) { rr = -1; res.Add(c); p++; continue; }
+				if(mn == "sto" || mn == "stoc") {
+					if(c.arg < 0) { mar = -1; res.Add(c); p++; continue; }
+					if(c.arg != 1) { res.Add(c); p++; continue; }
+					int q = p;
+					while(q < n) {
+						NatLine d = nat[q];
+						if(opaque[d.stmt]) break;
+						if(q > p && d.stmt != nat[q - 1].stmt && labelStmts.Contains(d.stmt)) break;
+						if(!((d.mn == "sto" || d.mn == "stoc") && d.arg == 1)) break;
+						q++;
+					}
+					int len = q - p;
+					if(rr < 0) { for(int k = p; k < q; k++) res.Add(nat[k]); mar = -1; p = q; continue; }
+					int[] bit = new int[len];
+					for(int k = 0; k < len; k++) bit[k] = nat[p + k].mn == "sto" ? rr : 1 - rr;
+					if(len < 8) {
+						//a partial load (not one of the 8-bit loads this pass shortens): just follow it
+						if(mar >= 0) { int nm = mar >> len; for(int k = 0; k < len; k++) nm |= bit[k] << (8 - len + k); mar = nm; }
+						else mar = -1;
+						for(int k = p; k < q; k++) res.Add(nat[k]);
+						p = q; continue;
+					}
+					int skip = len - 8;     //shifts at the start that the last eight overwrite
+					int X = 0;
+					for(int j = 0; j < 8; j++) X |= bit[skip + j] << j;
+					int bestK = 8;
+					if(mar >= 0) for(int k = 0; k < 8; k++) if((mar >> k) == (X & ((1 << (8 - k)) - 1))) { bestK = k; break; }
+					int rtnK = -1;
+					if(optRtn) {
+						if(X == 0) rtnK = 0;
+						else { int tz = 0; while(((X >> tz) & 1) == 0) tz++; rtnK = 8 - tz; }
+					}
+					bool useRtn = rtnK >= 0 && 2 + rtnK < bestK;
+					int keep = useRtn ? rtnK : bestK;
+					if(useRtn) {
+						NatLine g1 = new NatLine("rtn", c.lineNum, c.stmt); g1.gen = true; res.Add(g1);
+						NatLine g2 = new NatLine("nopo 0", c.lineNum, c.stmt); g2.gen = true; res.Add(g2);
+					}
+					for(int k = q - keep; k < q; k++) res.Add(nat[k]);
+					int saved = len - (useRtn ? 2 : 0) - keep;
+					if(useRtn && saved > 0) {
+						rRtn++; rBRtn += saved;
+						RegNote(c.lineNum, $"mar load ${X:X2}: rtn + nopo 0 clear mar, then {keep} shift(s) instead of {len} (saves {saved})", saved);
+					}else if(!useRtn && bestK < 8) {
+						rPart++; rBPart += saved;
+						string was = mar >= 0 ? $"${mar:X2}" : "?";
+						RegNote(c.lineNum, bestK == 0 ? $"mar load ${X:X2} removed: mar already holds ${X:X2} (saves {saved})"
+								: $"mar load ${X:X2}: mar holds {was}, {bestK} shift(s) instead of {len} (saves {saved})", saved);
+					}else if(skip > 0) {
+						rDead++; rBDead += skip;
+						RegNote(c.lineNum, $"mar load ${X:X2}: {skip} shift(s) overwritten by the next eight removed (saves {skip})", skip);
+					}
+					mar = X;
+					p = q; continue;
+				}
+				if(mn == "skz") { res.Add(c); p++; if(rr != 1) prot = rr == 0 ? 2 : 1; continue; }
+				if(mn == "jmp") { res.Add(c); p++; rr = -1; mar = -1; continue; }
+				if(mn == "rtn") { res.Add(c); p++; rr = -1; mar = -1; prot = 1; continue; }
+				if(mn == "nopo" || mn == "nopf") { res.Add(c); p++; continue; }
+				if((mn == "ien" || mn == "oen") && c.arg == 0) { res.Add(c); p++; continue; }
+				res.Add(c); p++; rr = -1; mar = -1;      //ien/oen from another port, an unknown mnemonic: forget everything
+			}
+			return res;
+		}
+
+		//Lint (v1.2): "sti" (and so "ldi dob,N" and every macro that uses it) is lowered to sto/stoc, which store RR or its
+		//complement: it only means "store this constant" while RR is 1, and it does not load RR itself (ldi mar does, so
+		//"ldmi" is safe). Sweeps the final native list and warns where an sti is reached with RR not provably 1: after
+		//a label, a jmp, a call return, an rtn, a conditional instruction or a data load RR is whatever the code
+		//before left, which can depend on the code layout (a return address bit, for one). Warns once per statement.
+		//Returns the number of warnings.
+		private int LintRr(List<CodeLine> lines, List<NatLine> natives) {
+			HashSet<int> labelStmts = new HashSet<int>();
+			foreach(KeyValuePair<string, int> d in labelDefs) labelStmts.Add(d.Value);
+			int rr = -1, lastStmt = -1, warnedStmt = -1, prot = 0, count = 0;
+			bool prevJmp = false, prevCall = false;      //the last instruction was an unconditional jmp (of a call statement)
+			foreach(NatLine c in natives) {
+				if(c.gen) continue;       //the optimiser's rtn + nopo 0 leave RR alone
+				if(c.stmt != lastStmt) {
+					lastStmt = c.stmt;
+					if(stmtKind.ContainsKey(lines[c.stmt].lineNum) && stmtKind[lines[c.stmt].lineNum] == "rset") rr = -1;
+					else if(labelStmts.Contains(c.stmt)) {
+						//a label is reached by jmp (the jmp macros load DR with ld 0, and a conditional jmp is taken only with
+						//RR=1: RR=1 on arrival) or by falling through; arriving from a call's return jump RR is arbitrary
+						if(prevJmp) rr = prevCall ? -1 : 1;
+						else if(rr != 1) rr = -1;
+					}
+				}
+				prevJmp = false;
+				string[] pp = c.line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+				string mn = pp.Length > 0 ? pp[0] : "";
+				bool zeroArg = pp.Length == 2 && pp[1] == "0";
+				if(c.sti && rr != 1 && warnedStmt != c.stmt) {
+					warnedStmt = c.stmt;
+					count++;
+					string msg = $"Warning line {c.lineNum}: \"{lines[c.stmt].line.Trim()}\" stores a constant with {mn}, which needs RR=1, but RR is not known to be 1 here (after a label, jump, call return or conditional): add \"ldi rr,1\" before it";
+					optReport.Add(msg);
+					Console.WriteLine(msg);
+				}
+				if(prot != 0) {
+					prot = 0;
+					if(mn == "jmp" || mn == "nopo" || mn == "nopf" || mn == "sto" || mn == "stoc" || mn == "ien" || mn == "oen") continue;
+					rr = -1;
+					if(mn == "skz") prot = 1;
+					continue;
+				}
+				if(mn == "ld" || mn == "ldc") rr = zeroArg ? (mn == "ld" ? 1 : 0) : -1;
+				else if(IsRrOp(mn)) rr = -1;
+				else if(mn == "skz") prot = 1;
+				else if(mn == "jmp") {
+					rr = -1; prevJmp = true;
+					string st = lines[c.stmt].line.TrimStart();
+					prevCall = st.StartsWith("call");
+				}else if(mn == "rtn") { rr = -1; prot = 1; }
+				else if(mn == "sto" || mn == "stoc" || mn == "nopo" || mn == "nopf" || mn == "ien" || mn == "oen") { }
+				else rr = -1;
+			}
+			return count;
+		}
+
+		private void ReportRegs() {
+			int total = rBLd0 + rBPart + rBRtn + rBDead;
+			string msg = $"Optimisation regs: {total} bytes saved: {rLd0} redundant ld 0 / ldc 0 removed ({rBLd0}), {rPart} mar loads shortened to the changed bits ({rBPart}), {rRtn} mar loads started with rtn ({rBRtn}), {rDead} overwritten mar shifts removed ({rBDead}).";
+			optReport.Add(msg);
+			Console.WriteLine(msg);
+			if(verbose) {
+				List<int> keys = new List<int>(regNotes.Keys);
+				keys.Sort();
+				foreach(int k in keys) foreach(string s in regNotes[k]) Console.WriteLine($"Optimisation regs line {k}: {s}");
+			}
+		}
+
+		//Pass 1b/2/3: settles the layout and produces the final native instruction list. Without optimisation this is a
+		//single expansion. With it, layout, call analysis (callhi), expansion and the register optimiser repeat until nothing
+		//changes: which call sites qualify depends on the addresses (same 256-byte page), and the addresses depend on what
+		//the register optimiser removes. If it cannot settle, everything is assembled without optimisation.
+		//Returns false only after an error message.
+		private bool Settle(List<CodeLine> lines, Dictionary<string, uint> symbolTable, List<NatLine> natives) {
+			foreach(KeyValuePair<string, string> d in equDeps) addrDependent.Add(d.Key);
+			foreach(KeyValuePair<string, int> d in labelDefs) addrDependent.Add(d.Key);
+			Layout(lines, symbolTable);
+			int n = lines.Count;
+			bool callhiOn = optimise && optCallhi;
+			bool regsOn = optimise && optRegs;
+			Console.WriteLine("Pass 2");
+			if(!callhiOn && !regsOn) {
+				if(!ExpandAll(lines, symbolTable, natives)) return false;
+				Console.WriteLine("Pass 3");
+				return true;
+			}
+			Dictionary<string, int> labelIdx = new Dictionary<string, int>();
+			HashSet<int> labelIdxSet = new HashSet<int>();
+			foreach(KeyValuePair<string, int> d in labelDefs) {
+				if(!labelIdx.ContainsKey(d.Key)) labelIdx[d.Key] = d.Value;
+				labelIdxSet.Add(d.Value);
+			}
+			bool[] manual = new bool[n];
+			bool[] elide = new bool[n];
+			bool[] forbid = new bool[n];
+			bool[] isSite = new bool[n];
+			bool[] measured = new bool[n];
+			bool[] opaque = new bool[n];
+			List<int> sites = new List<int>();
+			for(int i = 0; i < n; i++) {
+				string name; string[] args;
+				ParseStmt(lines[i].line, out name, out args);
+				if(callhiOn && name == "call") { sites.Add(i); isSite[i] = true; }
+				else if(callhiOn && name == "calllo") { sites.Add(i); isSite[i] = true; manual[i] = true; elide[i] = true; }
+				opaque[i] = stmtKind.ContainsKey(lines[i].lineNum) && stmtKind[lines[i].lineNum] == "rset";
+			}
+			preserveCache.Clear();
+			int[] setBy = new int[n];
+			List<string> warns = new List<string>();
+			int[] plen = null;
+			bool settled = false;
+			List<NatLine> raw = new List<NatLine>();
+			List<NatLine> opt = null;
+			for(int iter = 0; iter < 60 && !settled; iter++) {
+				foreach(int i in sites) SetCallForm(lines, i, elide[i]);
+				if(plen != null) for(int i = 0; i < n; i++) if(!isSite[i] || measured[i] == elide[i]) lens[i] = (uint)plen[i];
+				Layout(lines, symbolTable);
+				warns.Clear();
+				bool[] want = callhiOn ? ScanCalls(lines, symbolTable, labelIdx, labelIdxSet, forbid, manual, setBy, warns) : elide;
+				if(!ExpandAll(lines, symbolTable, raw)) return false;
+				opt = regsOn ? Peephole(raw, symbolTable, labelIdxSet, opaque) : raw;
+				int[] nl = new int[n];
+				foreach(NatLine c in opt) nl[c.stmt]++;
+				settled = true;
+				foreach(int i in sites) {
+					if(want[i] != elide[i]) {
+						settled = false;
+						if(elide[i] && iter >= 3) forbid[i] = true;   //it was valid once and is not now: stop it flip-flopping
+					}
+				}
+				for(int i = 0; i < n && settled; i++) if(nl[i] != (int)lens[i]) settled = false;
+				if(!settled) {
+					plen = nl;
+					foreach(int i in sites) measured[i] = elide[i];
+					elide = (bool[])want.Clone();
+				}
+			}
+			if(!settled) {
+				foreach(int i in sites) { elide[i] = manual[i]; SetCallForm(lines, i, elide[i]); }
+				for(int i = 0; i < n; i++) lens[i] = LineLength(lines[i].line);
+				Layout(lines, symbolTable);
+				string m = "Optimisation: the layout did not settle; assembled without callhi and regs.";
+				optReport.Add(m);
+				Console.WriteLine(m);
+				regNotes.Clear(); regSaved.Clear();
+				if(!ExpandAll(lines, symbolTable, natives)) return false;
+				Console.WriteLine("Pass 3");
+				return true;
+			}
+			natives.AddRange(opt);
+			Console.WriteLine("Pass 3");
+			foreach(string w in warns) { optReport.Add(w); Console.WriteLine(w); }
+			int autoSites = 0;
+			foreach(int i in sites) {
+				if(manual[i]) continue;
+				autoSites++;
+				if(!elide[i]) continue;
+				string name; string[] args;
+				ParseStmt(lines[i].line, out name, out args);
+				uint saved = LineLength("call " + string.Join(",", args)) - LineLength(lines[i].line);
+				int hiNext = (lines[i].nextAddress >> 8) & 0x7F;
+				string msg = $"line {lines[i].lineNum}: call {string.Join(",", args)} -> calllo: RAM[255] already holds ${hiNext:X2} (stored by the call on line {setBy[i]}); {saved} bytes saved";
+				optNote[lines[i].lineNum] = "callhi: high-byte store omitted";
+				optReport.Add("Optimisation callhi " + msg);
+				Console.WriteLine("Optimisation callhi " + msg);
+				callhiSites++;
+				callhiSaved += saved;
+			}
+			if(autoSites > 0) {
+				string sum = $"Optimisation callhi: {callhiSites} of {autoSites} call sites shortened, {callhiSaved} bytes saved (switch off with -noopt or -nocallhi).";
+				optReport.Add(sum);
+				Console.WriteLine(sum);
+			}
+			if(regsOn) ReportRegs();
+			return true;
+		}
+
+		//Writes the .lst file. Rows: native instruction = "ADDR  BYTE  mnemonic [argument]" (hex); statements that are
+		//macros or rset (or that an optimisation changed) are shown as a comment row with their size, and with -verbose
+		//followed by what the optimiser removed and by their native rows.
+		private void WriteListing(string path, string source, string[] rawIn, List<CodeLine> lines, Dictionary<string, uint> symbolTable,
+				List<NatLine> natives, List<uint> rowAddr, List<uint> rowByte, List<string> rowMnem, List<string> rowArg) {
+			StreamWriter sw = new StreamWriter(path);
+			uint total = (uint)rowAddr.Count;
+			sw.WriteLine($"; MC14500 assembler v1.2 -- listing of {source}");
+			sw.WriteLine($"; options: verbose={(verbose ? "on" : "off")}, optimise={(optimise ? "on" : "off")}" +
+					(optimise ? $" (callhi={(optCallhi ? "on" : "off")}, regs={(optRegs ? "on" : "off")}, rtn={(optRtn ? "on" : "off")})" : ""));
+			sw.WriteLine($"; ROM image: {total} bytes" + (total > 0 ? $" (${0:X4}-${total - 1:X4})" : ""));
+			foreach(string r in optReport) sw.WriteLine("; " + r);
+			sw.WriteLine(";");
+			sw.WriteLine("; Rows after the blank line: \"ADDR  BYTE  mnemonic [argument]\" is one ROM byte (hex);");
+			sw.WriteLine("; \"name:\" marks a label; lines starting with \";\" are comments: a macro (or rset) statement is");
+			sw.WriteLine("; shown as \"; ADDR  +size  line N: source\" and, with -verbose, followed by its native rows.");
+			sw.WriteLine("; A \"[callhi: ...]\" or \"[regs: -N bytes]\" tag marks a statement the optimiser shortened; -verbose");
+			sw.WriteLine("; lists what was removed. \"equ name decimal 0xHEX\" rows are the symbol table (labels and equ symbols).");
+			sw.WriteLine(";");
+			foreach(KeyValuePair<string, uint> entry in symbolTable) {
+				sw.WriteLine($"equ\t{entry.Key}\t\t{entry.Value}\t\t0x{entry.Value.ToString("X4")}");
+			}
+			sw.WriteLine(" ");
+			Dictionary<uint, List<string>> labelsAt = new Dictionary<uint, List<string>>();
+			foreach(KeyValuePair<string, int> d in labelDefs) {
+				uint a = symbolTable[d.Key];
+				if(!labelsAt.ContainsKey(a)) labelsAt[a] = new List<string>();
+				labelsAt[a].Add(d.Key);
+			}
+			//natives are in statement order: first[i] = index of the first native of statement i
+			int ns = lines.Count;
+			int[] first = new int[ns + 1];
+			foreach(NatLine c in natives) first[c.stmt + 1]++;
+			for(int i = 0; i < ns; i++) first[i + 1] += first[i];
+			HashSet<uint> printed = new HashSet<uint>();
+			int s0 = 0;
+			while(s0 < ns) {
+				int ln = lines[s0].lineNum;
+				int s1 = s0;
+				while(s1 < ns && lines[s1].lineNum == ln) s1++;
+				int r0 = first[s0], r1 = first[s1];
+				uint a0 = r0 < rowAddr.Count ? rowAddr[r0] : total;
+				if(labelsAt.ContainsKey(a0) && printed.Add(a0)) foreach(string l in labelsAt[a0]) sw.WriteLine(l + ":");
+				string kind = stmtKind.ContainsKey(ln) ? stmtKind[ln] : "native";
+				string text = (ln >= 1 && ln <= rawIn.Length) ? rawIn[ln - 1].Trim() : "";
+				string note = optNote.ContainsKey(ln) ? "   [" + optNote[ln] + "]" : "";
+				int rsaved = regSaved.ContainsKey(ln) ? regSaved[ln] : 0;
+				if(rsaved > 0) note += $"   [regs: -{rsaved} bytes]";
+				if(kind == "native" && r1 - r0 == 1 && rsaved == 0) {
+					sw.WriteLine($"{rowAddr[r0]:X4}  {rowByte[r0]:X2}  {rowMnem[r0],-5}{(rowArg[r0] != null ? " " + rowArg[r0] : "")}".PadRight(30) + $"; line {ln}: {text}");
+				}else {
+					sw.WriteLine($"; {a0:X4}  +{r1 - r0}  line {ln}: {text}{note}");
+					if(verbose) {
+						if(regNotes.ContainsKey(ln)) foreach(string s in regNotes[ln]) sw.WriteLine($";           regs: {s}");
+						for(int k = r0; k < r1; k++)
+							sw.WriteLine($"{rowAddr[k]:X4}  {rowByte[k]:X2}  {rowMnem[k],-5}{(rowArg[k] != null ? " " + rowArg[k] : "")}");
+					}
+				}
+				s0 = s1;
+			}
+			if(labelsAt.ContainsKey(total) && printed.Add(total)) foreach(string l in labelsAt[total]) sw.WriteLine(l + ":");
+			sw.Close();
+		}
+
+		public void Assemble(string source) {
+			string[] linesIn = File.ReadAllLines(source);
+			string[] rawIn = (string[])linesIn.Clone();   //kept for the listing
+			lens.Clear(); labelDefs.Clear(); labelNames.Clear(); equDeps.Clear(); rsetStarts.Clear();
+			stmtKind.Clear(); optNote.Clear(); optReport.Clear(); callhiSites = 0; callhiSaved = 0; regNotes.Clear(); regSaved.Clear();
+			//Remove comments
+			for(int i = 0; i < linesIn.Length; i++) {
+				if(linesIn[i].IndexOf(';') >= 0) linesIn[i] = linesIn[i].Substring(0, linesIn[i].IndexOf(';'));
+				linesIn[i] = linesIn[i].TrimEnd();
+				linesIn[i] = Regex.Replace(linesIn[i], @"\s+", " ");
+			}
+			List<CodeLine> lines = new List<CodeLine>();
+			Dictionary<string, uint> symbolTable = new Dictionary<string, uint>();
+			symbolTable.Add("dob", 2);
+			symbolTable.Add("dia", 3);
+			symbolTable.Add("dib", 4);
+			symbolTable.Add("mar", 1);
+			symbolTable.Add("dr", 0);
+			symbolTable.Add("zf", 8);
+			symbolTable.Add("cf", 9);
+			Console.WriteLine("Pass 1");
+			uint ptr = 0;
+			for(int i = 0; i < linesIn.Length; i++) {
+				string line = linesIn[i];
+				if(string.IsNullOrEmpty(line)) continue;
+				if(line.ToLower().Trim().Equals("end")) break;
+				if(line.StartsWith('\t') || line.StartsWith(' ')) {
+					//Instruction
+					line = line.TrimStart();
+					//rset directive: needs the original-case text (strings), so it is handled before ToLower().
+					if(line.StartsWith("rset ", StringComparison.OrdinalIgnoreCase) || line.Equals("rset", StringComparison.OrdinalIgnoreCase)) {
+						List<string> generated = ExpandRset(line.Substring(4).Trim(), symbolTable, i + 1);
+						if(generated == null) return;
+						rsetStarts.Add(lines.Count);
+						foreach(string g in generated) AddInstruction(lines, ref ptr, g, i + 1);
+						stmtKind[i + 1] = "rset";
+						continue;
+					}
+					line = line.ToLower();
+					AddInstruction(lines, ref ptr, line, i + 1);
+				}else {
+					line = line.ToLower();
+					//Label or equ
+					string name;
+					uint val;
+					bool isLabel = false;
+					string equTok = null;
+					if(line.IndexOf(' ') > 0) {
+						string[] s = line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+						if(s.Length != 3 || !(s[1].Equals("equ"))) {
+							Console.WriteLine($"Error on line {i + 1}: Not an instruction, label or symbol definition.");
+							return;
+						}
+						name = s[0];
+						equTok = s[2];
+						if(!ParseInstrArg(s[2], symbolTable, out val)) {
+							Console.WriteLine($"Error on line {i + 1}: Parse error on symbol value: not a number.");
+							return;
+						}
+					}else if(line.EndsWith(':')) {
+						line = line.Substring(0, line.Length - 1);
+						if(line.Contains(' ') || line.Contains('\t') || line.Length == 0) {
+							Console.WriteLine($"Error on line {i + 1}: Label name cannot contain spaces or be empty.");
+							return;
+						}
+						name = line;
+						val = ptr;
+						isLabel = true;
+					}else {
+						Console.WriteLine($"Error on line {i + 1}: Not an instruction, label or symbol definition.");
+						return;
+					}
+					foreach(char c in invalidLabelSymbols) {
+						if(name.Contains(c)) {
+							Console.WriteLine($"Error on line {i + 1}: Forbidden character '{c}' in label/symbol name.");
+							return;
+						}
+					}
+					foreach(string s in invalidLabelStarts) {
+						if(name.StartsWith(s)) {
+							Console.WriteLine($"Error on line {i + 1}: Forbidden label/symbol name.");
+							return;
+						}
+					}
+					if(IsReservedSymbol(name)) {
+							Console.WriteLine($"Error on line {i + 1}: Reserved label/symbol name.");
+							return;
+					}
+					if(symbolTable.ContainsKey(name)) {
+						Console.WriteLine($"Error on line {i + 1}: Redefinition of symbol {name}");
+						return;
+					}
+					symbolTable.Add(name, val);
+					if(isLabel) { labelDefs.Add(new KeyValuePair<string, int>(name, lines.Count)); labelNames.Add(name); }
+					else if(equTok != null && labelNames.Contains(equTok)) equDeps.Add(new KeyValuePair<string, string>(name, equTok));
+				}
+			}
+			
+			//Pass 1b..3: settle the layout, expand the macros, optimise (callhi, regs)
+			List<NatLine> natives = new List<NatLine>();
+			if(!Settle(lines, symbolTable, natives)) return;
+			if(lint) {
+				int lw = LintRr(lines, natives);
+				if(lw > 0) Console.WriteLine($"Warning: {lw} statement(s) assume RR=1 without setting it (switch the check off with -nolint).");
+			}
+
+			string outputFilenamePre = "";
+			string[] partsf = source.Split('.');
+			for(int i = 0; i < partsf.Length - 1; i++) {
+				outputFilenamePre = $"{outputFilenamePre}{(i == 0 ? "" : ".")}{partsf[i]}";
+			}
+
+			Console.WriteLine("Pass 4");
+			//Actually assemble the code
+			List<uint> rowAddr = new List<uint>();
+			List<uint> rowByte = new List<uint>();
+			List<string> rowMnem = new List<string>();
+			List<string> rowArg = new List<string>();
+			uint[] outputData = new uint[65535];
+			ptr = 0;
+			for(int i = 0; i < natives.Count; i++) {
+				string line = natives[i].line;
+				int lineNum = natives[i].lineNum;
+				uint instr = 0;
+				uint arg = 0;
+				string[] parts = line.Split(new char[0], StringSplitOptions.RemoveEmptyEntries);
+				if(parts.Length > 2) {
+					Console.WriteLine($"Error on line {lineNum}: Expected no more than two arguments to instruction");
+					return;
+				}
+				if(parts.Length == 2) {
+					if(!ParseInstrArg(parts[1], symbolTable, out arg)) {
+						Console.WriteLine($"Error on line {lineNum}: Invalid expression \"{parts[1]}\".");
+						return;
+					}
+					if(arg > 15) {
+						Console.WriteLine($"Error on line {lineNum}: Value overflow in expression \"{parts[1]}\" ({arg}).");
+						return;
+					}
+				}
+				if(parts[0].Equals("nopo")) instr = 0;
+				else if(parts[0].Equals("ld")) instr = 1;
+				else if(parts[0].Equals("ldc")) instr = 2;
+				else if(parts[0].Equals("and")) instr = 3;
+				else if(parts[0].Equals("andc")) instr = 4;
+				else if(parts[0].Equals("or")) instr = 5;
+				else if(parts[0].Equals("orc")) instr = 6;
+				else if(parts[0].Equals("xnor")) instr = 7;
+				else if(parts[0].Equals("sto")) instr = 8;
+				else if(parts[0].Equals("stoc")) instr = 9;
+				else if(parts[0].Equals("ien")) instr = 10;
+				else if(parts[0].Equals("oen")) instr = 11;
+				else if(parts[0].Equals("jmp")) instr = 12;
+				else if(parts[0].Equals("rtn")) instr = 13;
+				else if(parts[0].Equals("skz")) instr = 14;
+				else if(parts[0].Equals("nopf")) instr = 15;
+				else {
+					Console.WriteLine($"Error on line {lineNum}: Invalid instruction \"{parts[0]}\".");
+					return;
+				}
+
+				outputData[ptr] = (arg << 4) | instr;
+				ptr++;
+				if(ptr > 65535) {
+					Console.WriteLine($"Error on line {lineNum}: Out of space!");
+					return;
+				}
+
+				rowAddr.Add(ptr - 1);
+				rowByte.Add(outputData[ptr - 1]);
+				rowMnem.Add(parts[0]);
+				rowArg.Add(parts.Length == 2 ? arg.ToString() : null);
+			}
+			WriteListing($"{outputFilenamePre}.lst", source, rawIn, lines, symbolTable, natives, rowAddr, rowByte, rowMnem, rowArg);
+
+			string outputFilename = $"{outputFilenamePre}.bin";
+			byte[] outputDataBytes = new byte[ptr];
+			for(int i = 0; i < ptr; i++) {
+				outputDataBytes[i] = (byte)outputData[i];
+			}
+			File.WriteAllBytes(outputFilename, outputDataBytes);
+			
+			StreamWriter sw = new StreamWriter($"{outputFilenamePre}.txt");
+			for(int i = 0; i < ptr; i++) {
+				sw.WriteLine(outputDataBytes[i].ToString("X2"));
+			}
+			sw.WriteLine(" ");
+			sw.Flush();
+			sw.Close();
+		}
+		
+		static void Main(string[] args) {
+			bool optimise = true, verbose = false, callhi = true, regs = true, rtn = true, lint = true;
+			string src = null;
+			foreach(string a in args) {
+				if(a == "-verbose" || a == "--verbose") verbose = true;
+				else if(a == "-noopt" || a == "--noopt") optimise = false;
+				else if(a == "-nocallhi" || a == "--nocallhi") callhi = false;
+				else if(a == "-noregs" || a == "--noregs") regs = false;
+				else if(a == "-nortn" || a == "--nortn") rtn = false;
+				else if(a == "-nolint" || a == "--nolint") lint = false;
+				else if(a == "-help" || a == "-h" || a == "--help") {
+					Console.WriteLine("Usage: asm.exe [options] source.asm   (run in the folder that holds macros.txt)");
+					Console.WriteLine("  -verbose   the listing expands every macro into its native instructions and lists what the optimiser removed");
+					Console.WriteLine("  -noopt     no assembler optimisation at all (default: callhi and regs are on)");
+					Console.WriteLine("  -nocallhi  no callhi (a call skips the RAM[255] store when it already holds the right high byte)");
+					Console.WriteLine("  -noregs    no register optimiser (redundant ld 0, partial or rtn-assisted mar loads)");
+					Console.WriteLine("  -nortn     the register optimiser does not use rtn to clear mar");
+					Console.WriteLine("  -nolint    no warnings for sti / ldi dob that assume RR=1 without setting it");
+					Console.WriteLine("  Writes <source>.bin, .txt (hex bytes) and .lst (listing).");
+					return;
+				}else if(a.StartsWith("-")) {
+					Console.WriteLine($"Error: Unknown option {a} (try -help)");
+					Environment.Exit(1);
+					return;
+				}else if(src == null) src = a;
+				else {
+					Console.WriteLine("Error: Only one input file allowed");
+					Environment.Exit(1);
+					return;
+				}
+			}
+			if(src == null) {
+				Console.WriteLine("Error: Must specify an input file");
+				Environment.Exit(1);
+				return;
+			}
+			MC14500ASM asm = new MC14500ASM();
+			asm.optimise = optimise;
+			asm.optCallhi = callhi;
+			asm.optRegs = regs;
+			asm.optRtn = rtn;
+			asm.verbose = verbose;
+			asm.lint = lint;
+			asm.Assemble(src);
+		}
+	}
+}

@@ -44,6 +44,7 @@ start:
 	call to_hex
 	call newl
 	
+	ldi rr,1	; ldi dob needs RR=1; after a call RR is the last return-address bit (assembler v1.2 -nolint warns)
 	ldi dob,0
 	str MRES3
 	str MRES4
