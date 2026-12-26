@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC port — handover (v3.6, interpreter V1.5)
+# MC14500 Tiny BASIC port — handover (v3.7, interpreter V1.6)
 
 Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -10,12 +10,58 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.6.md`, `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
 
 ## Status in one line
+
+**V1.6 (assembler optimisation, size and speed pass 6): `mcbasic.asm` v1.6 is 19,988 bytes
+(-2,387 vs v1.5, -10.7%; 12,780 of the 32,768 free), banner `MC14500 pBASIC V1.6`,
+`interp_test.py` v1.13, and 8 to 9% fewer clocks; `regress.sh` v1.14 28/28.**
+Loop benchmark 1,680,320 clocks (-9.3% vs v1.5), Mandelbrot point 8,961,768 (-8.4%),
+loop after 20 lines 2,281,080 (-9.3%), showcase up to one Mandelbrot row 233,332,948
+(-8.1%); output identical. The Verilog is unchanged. What changed:
+
+- **Assembler: `asm14500.c` (v1.0)**, one C99 file (gcc, clang, tcc; no Mono) replaces
+  the C# `Program.cs` (frozen at v1.1, the optimising C# draft it was ported from is
+  `ASM/archive/Program_v1.2.cs.txt`; the two produce identical bytes). Optimisations
+  on by default, each reported on the console and in the new listing (`.lst`:
+  options, optimisation reports, symbol table, every statement with address and size,
+  `-verbose` expands macros, closing `Symbols:` table with USED/UNUSED): **callhi**
+  (a `call` whose RAM[255] already holds the right high byte becomes `calllo`: 18 of
+  61 call sites) and **regs** (redundant `ld 0`/`ldc 0` removed, `mar` loads shifted
+  only by the changed bits, `rtn` + `nopo 0` to clear `mar`). The v1.6 source is
+  22,183 B with `-noopt`, 21,894 with callhi only, 20,150 with regs only and
+  19,988 with both (the per-option savings overlap); on the unchanged v1.5 source
+  the assembler alone takes 22,375 -> 20,564 B (-1,811), including the `call`
+  macro loading its low block first. Options `-verbose -noopt -nocallhi -noregs -nortn -nolint
+  -help`; `-noopt` gives the bytes of the old assembler. New RR lint (warns where
+  `sti`/`ldi dob` assume RR = 1: it found a latent bug in Tholin's `mul.asm`, fixed
+  with an `ldi rr,1`). Documented in `ASM/instructions.md` v1.10, section "The
+  assembler (asm14500)", and `BASIC/tools/simulator_and_assembler.md` v1.1.
+- Return-slot cells reassigned (high/low address bytes of a slot differ in few
+  bits): -377 B (20,564 -> 20,187).
+- **LIST does not save the interpreter pointer** (-148 B): a `LIST` that runs as
+  a statement of a program ends the run like `END` (KNOWN LIMITATION, added to the
+  header); at the prompt nothing changes. `interp_test.py` v1.13 models this; the
+  fuzzer no longer stores `LIST` in program lines.
+- **Fall-throughs** (-51 B, hottest path first): `dsp_sv` falls into `dispatch_ret`,
+  `isletter` into `ret_common`, `put` into `incip`, the variable path of `atom0`
+  into `atom0_ret`. Checked and not worth it: `dsp_list` into `dsp_stop` (the loop
+  test needs its own jump either way) and the loop rotations. A skipped block is
+  at least 36 bytes in `mcbasic.asm`, so a one-instruction `skz` skip has no site;
+  `oen` gating covers only `sto`/`stoc` (`str`, `nopo`, `jmp` are not gated), so it
+  has none either.
+- Tooling: native `asm14500` everywhere (`asmexe.py` builds it on demand);
+  `sim14500` v1.3 `--rtnskip`; `asmoptcheck.py` (options, lint, Tholin's programs
+  `hellorld`, `13_hellorlds_advanced`, `mul`, `mandelbrot` built five ways and
+  compared, random-program fuzz with and without `--rtnskip`) is regress test 28.
+- Ideas measured or estimated and not done: `calls` slot high-byte elision, `dr`
+  partial loads (about -212 B, address dependent), register state joined at labels
+  (dataflow), `at_par` copy loops (about -1,000 B, +10% on the Mandelbrot point),
+  decimal print by a /10 loop (-250 to -350 B).
 
 **V1.5 (size pass 5): `mcbasic.asm` v1.5 is 22,375 bytes (-684 vs v1.4, -3.0%;
 10,393 of the 32,768 free), banner `MC14500 pBASIC V1.5`, `interp_test.py` v1.12,
@@ -159,15 +205,16 @@ This file lives in the fork `VinCBR900/misc-computers`, branch `main`
 (upstream base: `89Mods/misc-computers` commit `88930ac`; `git diff 88930ac`
 shows every change). Paths below are from the repository root.
 
-1. `apt-get update && apt-get install -y mono-mcs verilator` (used: Mono
-   6.8, Verilator 5.020). `apt-get update` must come first in a fresh sandbox.
+1. `apt-get update && apt-get install -y gcc verilator` (used: gcc, Verilator
+   5.020; Mono is no longer needed). `apt-get update` must come first in a
+   fresh sandbox. `tcc` also compiles `asm14500.c` and `sim14500.c`.
 2. Clone the fork.
 3. Build and run the regression:
    ```
-   bash MC14500/BASIC/tools/build.sh MC14500        # asm.exe (repo root, ignored by git) and VerilogImpl/computer/obj_dir/Vtb
+   bash MC14500/BASIC/tools/build.sh MC14500        # asm14500 (repo root, ignored by git) and VerilogImpl/computer/obj_dir/Vtb
    MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/regress.sh /tmp/out
    ```
-   Expected last line: `passed=27 failed=0` (about 1.5 minutes once built; `RUNSIM=runsim_c.sh` uses the C simulator and takes about 20 s). Use
+   Expected last line: `passed=28 failed=0` (about 4 minutes on Verilator once built; `RUNSIM=runsim_c.sh` uses the C simulator and takes about 20 s). Use
    `bash` as shown. Single test: `MC14500_ROOT=$PWD/MC14500 bash MC14500/BASIC/tools/runsim.sh test_pgms/pnum_test.asm /tmp/o.out +hex +idleclks=400000 +maxclks=30000000`.
 4. If any file you expect is missing, ask Vincent before rebuilding anything
    from memory (his standing rule).
@@ -493,11 +540,12 @@ again at step 8.
   board drives X2 and `MC14500.v` sets X1 = X2. Unconfirmed on silicon: the
   model fails if its CPU is clocked on the opposite phase, and as modelled at
   4 MHz the instruction setup is short of the datasheet's 400 ns minimum.
-- **`rtn` skip** is not modelled (see `instructions.md`, "Skipped
+- **`rtn` skip** is modelled only by `sim14500 --rtnskip` (not in `MC14500.v`); the
+  assembler's `rtn` + `nopo 0` works either way (see `instructions.md`, "Skipped
   instructions and RTN").
 - Apply the tight RX poll to the older tests? (default: no.)
-- `>` is not built (write `B<A`); ROM is 22,375 of 32,768 bytes (10,393 free,
-  v1.5) and each feature must be measured first. In v1.0 `dispatch` (1,670),
+- `>` is not built (write `B<A`); ROM is 19,988 of 32,768 bytes (12,780 free,
+  v1.6) and each feature must be measured first. In v1.0 `dispatch` (1,670),
   `edit` (1,769), `stmt_list` (1,084), `findline` (1,034) and the other big routines
   could be shrunk (shared pointer-copy helper, fewer `loda`/`cpy` pairs).
 - Stack worst case: 78 of 96 bytes measured, analytic bound about 82-90; if
@@ -524,7 +572,8 @@ unary minus, strictly left to right (no precedence), parentheses 5 deep; no `>`;
 line numbers 0..32767, append / replace-last only (`!5`), store full `!3`;
 `ASK` is INPUT (no prompt; a bad answer stops a run); `GOTO` needs an existing line and searches from the first line (v1.4: about 3,900 clocks per stored line passed, starting at the previous GOTO's target when the new one is not lower; the figure was about 24,000 before v1.2); keywords by first
 letter (so `REM` runs the program); variables A-Z; 40-character input line,
-no editing keys, no input buffering; uncalibrated serial timing.
+no editing keys, no input buffering; uncalibrated serial timing; `LIST` inside a
+running program ends the run (v1.6: it keeps no interpreter pointer).
 
 ## Optimisation plan (measured on V1.0 work, nothing applied yet)
 
@@ -732,16 +781,17 @@ set, and check by mutation that the new cases fail for a broken copy.
 
 ## Files in this repository (fork, branch `main`)
 
-- `MC14500/ASM/` — `macros.txt`, `instructions.md` (v1.9), the C# assembler,
-  `interp/` (`mcbasic.asm` the interpreter V1.5, `interp_test.py` v1.12 model
-  and cases, `ARCHITECTURE.md` v1.1 (software architecture), `showcase.bas`,
-  `mk_demo.py`, `archive/mcbasic_v0.1.asm` ... `_v1.4.asm`,
-  `archive/interp_test_v1.0.py` ... `_v1.11.py`, `archive/ARCHITECTURE_v1.0.md`,
+- `MC14500/ASM/` — `macros.txt`, `instructions.md` (v1.10), the assembler
+  `asm14500.c` (v1.0; `Program.cs` is the frozen C# one),
+  `interp/` (`mcbasic.asm` the interpreter V1.6, `interp_test.py` v1.13 model
+  and cases, `ARCHITECTURE.md` v1.2 (software architecture), `showcase.bas`,
+  `mk_demo.py`, `archive/mcbasic_v0.1.asm` ... `_v1.5.asm`,
+  `archive/interp_test_v1.0.py` ... `_v1.12.py`, `archive/ARCHITECTURE_v1.0.md`,
   `archive/showcase_v1.bas`, `_v2.bas`), `test_pgms/` (the tests in the table below, e.g.
   `ram_preload_test.asm` + `.hex`, `hellorld`, `mandelbrot`, `pnum_test`,
   `varstore_test`, `repl_line_test`, `expr_test`, `dispatch_test2`, etc.;
   `archive/` has `varstore_test_v1.1.asm`, `_v1.2.asm`, `pnum_test_v1.0.asm`),
-  `archive/` (`macros_pre_stack.txt`, `macros_pre_pagr.txt`,
+  `archive/` (`Program_v1.2.cs.txt`, `instructions_pre_asm14500.md`, `macros_pre_stack.txt`, `macros_pre_pagr.txt`,
   `instructions_pre_stack.md`, `instructions_pre_pagr.md`,
   `instructions_pre_rr.md`).
 - `MC14500/VerilogImpl/computer/` — `computer.v` (v1.2), `ARCHITECTURE.md` (v1.0,
@@ -751,9 +801,9 @@ set, and check by mutation that the new cases fail for a broken copy.
 - `mc14500_8bitworkshop/` (repository root) — the 8bitworkshop project, see
   the port section.
 - `MC14500/BASIC/` — this file, `pBASIC65c02.asm` (reference interpreter,
-  NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c`, `arithcheck.py`,
-  `regress.sh` v1.13 with the older versions in `tools/archive/`, `rsetcheck.py`, `simulator_and_assembler.md`, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
+  NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c` v1.3, `arithcheck.py`,
+  `regress.sh` v1.14 with the older versions in `tools/archive/`, `rsetcheck.py`, `asmexe.py`, `asmoptcheck.py`, `fuzz_asmopt.py`, `simulator_and_assembler.md` v1.1, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
-  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md` to `HANDOVER_v3.5.md`).
-- Generated and ignored: `asm.exe`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
+  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md` to `HANDOVER_v3.6.md`).
+- Generated and ignored: `asm14500`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
   output, except `macros.txt`), `ASM/interp/gen/`, `*.bin`, `*.lst`.

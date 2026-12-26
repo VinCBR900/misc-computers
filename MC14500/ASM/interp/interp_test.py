@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.12
+# interp_test.py -- v1.13
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -24,6 +24,12 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.13 -- banner V1.6 and LIST of mcbasic v1.6: LIST does not save the interpreter
+#           pointer, so a LIST inside a running program ends the run like END (a
+#           KNOWN LIMITATION of the interpreter). The prog case "10 LIST ..." is
+#           replaced by a program with "IF A LIST" and a final LIST (A=0 runs on to the
+#           end, A=1 stops at the LIST); the +rxhex input is 1,020 of the 1,024 bytes
+#           the Verilator testbench takes. Old version in archive/interp_test_v1.12.py.
 #   v1.12 -- banner V1.5 (mcbasic v1.5; the model is otherwise unchanged: that
 #           release changed no behaviour, only speed and size).
 #   v1.11 -- banner V1.4; stored line format of mcbasic v1.4: [number lo, number hi, L, text, CR]
@@ -58,7 +64,7 @@
 import sys
 
 M = 0xFFFF
-BANNER = "MC14500 pBASIC V1.5"   # printed by mcbasic.asm after reset; keep in step
+BANNER = "MC14500 pBASIC V1.6"   # printed by mcbasic.asm after reset; keep in step
 STORE = 1792          # bytes of program store (pages 1-7)
 
 IMM = [
@@ -88,7 +94,7 @@ PROG = [
     "RUN", "PRINT X",
     "NEW", "10 A=A+1", "20 PRINT A;", "30 IF A=3 END", "40 RUN",
     '50 PRINT "NOTREACHED"', "RUN", "PRINT",
-    "NEW", "10 LIST", '20 PRINT "X"', "30 NEW", '40 PRINT "Y"', "RUN", "LIST",
+    "NEW", "A=0", "10 IF A LIST", '20 PRINT "Y"', "30 LIST", "RUN", "A=1", "RUN", "LIST",
     "NEW", '10 PRINT "A"', '20 PRINT "B"', '30 PRINT "C"', "GOTO 20", "GOTO 15",
     "GOTO 5+5+10+10", "END", "GOTO -1", "GOTO 65546",
     "40 B=2", "50 IF B=2 GOTO 25", "RUN", "20 GOTO 10", "20 GOTO 10 PRINT 3", "LIST",
@@ -418,7 +424,7 @@ class Interp:
             if first == 'L':
                 for n, t in self.prog:
                     self.emit('%d %s\r\n' % (n, t))
-                return '', None
+                return '', ('end',)              # LIST keeps no interpreter pointer: the run ends
             if first == 'A':                     # ASK <var>
                 i = self.skip(b, i)
                 if not self.letter(b[i]):

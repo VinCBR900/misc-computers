@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# fuzz_interp.py -- v1.1
+# fuzz_interp.py -- v1.2
 #
 # Usage: python3 fuzz_interp.py <MC14500 dir> <reference rom.txt> <new rom.txt> [sessions] [seed] [banner]
 #   Differential test of two builds of the interpreter ROM on the gate-level
@@ -22,6 +22,10 @@
 # Clobbers: nothing else.
 #
 # History:
+#   v1.2 -- no LIST in stored program lines: mcbasic v1.6 does not save the interpreter
+#           pointer in LIST, so a stored LIST ends the run (known limitation) where the
+#           v1.5 reference continued. LIST typed at the prompt is still generated.
+#           Old version in archive/fuzz_interp_v1.1.py.
 #   v1.1 -- optional banner argument (see above). Old version in archive/.
 #   v1.0 -- initial version.
 import os, random, subprocess, sys
@@ -59,6 +63,11 @@ def stmt(r):
     if k < 0.88: return 'X' * r.choice([41, 45, 60])
     return '%s=%s' % (v, r.choice(['0', '1', '5', '-3', '32767', '100']))
 
+def stored(r):
+    """A statement for a stored program line: stmt() without LIST (see v1.2)."""
+    s = stmt(r)
+    return 'PRINT 7' if s == 'LIST' else s
+
 def session(r):
     lines = []
     n = r.randint(18, 34)
@@ -69,16 +78,16 @@ def session(r):
             lines.append(stmt(r))
         elif k < 0.62:
             pc += r.choice([1, 5, 10])
-            body = stmt(r)
+            body = stored(r)
             if body in ('RUN', 'NEW') and r.random() < 0.7:
                 body = 'PRINT %d' % pc
             lines.append('%d %s' % (pc, body))
         elif k < 0.67:
-            lines.append('%d %s' % (max(pc, 1), stmt(r)))            # replace the last line
+            lines.append('%d %s' % (max(pc, 1), stored(r)))            # replace the last line
         elif k < 0.70:
             lines.append('%d' % max(pc, 1))                           # delete the last line
         elif k < 0.73:
-            lines.append('%d %s' % (r.choice([1, 2, 3, 40000, 32768, 32767]), stmt(r)))   # often out of order / range
+            lines.append('%d %s' % (r.choice([1, 2, 3, 40000, 32768, 32767]), stored(r)))   # often out of order / range
         elif k < 0.80:
             lines.append(r.choice(['RUN', 'LIST', 'RUN', 'NEW']))
         elif k < 0.84:

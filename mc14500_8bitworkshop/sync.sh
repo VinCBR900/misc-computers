@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
-# sync.sh -- v1.4
+# sync.sh -- v1.5
 #
 # Keeps the 8bitworkshop project folder in step with the rest of the repo.
 # 8bitworkshop imports ONE directory level (repo root or one top-level folder,
@@ -19,11 +19,14 @@
 #                                              ASM/interp/mcbasic.asm -> mcbasic.hex
 #   bash mc14500_8bitworkshop/sync.sh check    exit 1 if any copy differs
 #
-# Needs the assembler (asm.exe, built by BASIC/tools/build.sh) and mono.
-# Override with ASMEXE=<path>. Not copied: tb.v, bench.cpp, build.sh (Verilator
+# Needs the assembler asm14500 (<repo>/asm14500[.exe]; built from MC14500/ASM/asm14500.c
+# with $CC $CFLAGS, default gcc -O2, when missing or older than the source). Override with
+# ASMEXE=<path>. Not copied: tb.v, bench.cpp, build.sh (Verilator
 # testbench files; the 8bitworkshop top level replaces them).
 #
 # HISTORY
+#   v1.5 -- uses the native C assembler asm14500 (built on demand) instead of mono asm.exe.
+#           Old version in archive/sync_v1.4.sh.
 #   v1.0 -- first version.
 #   v1.4 -- also copies the repository LICENSE into this folder (the files say
 #           "see LICENSE"; the IDE ignores LICENSE files but a copy of the folder
@@ -41,7 +44,11 @@ REPO="$(cd "$HERE/.." && pwd)"
 MC="$REPO/MC14500"
 SRC="$MC/VerilogImpl/computer"
 CORE="$MC/VerilogImpl/mc14500/MC14500.v"
-ASMEXE="${ASMEXE:-$REPO/asm.exe}"
+EXE=; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=.exe ;; esac
+ASMEXE="${ASMEXE:-$REPO/asm14500$EXE}"
+if [ ! -x "$ASMEXE" ] || [ "$MC/ASM/asm14500.c" -nt "$ASMEXE" ]; then   # build when missing or older than its source
+  ${CC:-gcc} ${CFLAGS--O2} -o "$ASMEXE" "$MC/ASM/asm14500.c"
+fi
 MODE="${1:-copy}"
 FILES="computer.v HC00.v HC04.v HC08.v HC32.v HC74.v HC138.v HC163.v HC164.v HC165.v HC175.v HC244.v HC259.v HC4051.v HY6116A.v"
 
@@ -61,7 +68,7 @@ TMP="$(mktemp -d)"
 cp "$MC/ASM/interp/mcbasic.asm" "$TMP/"
 python3 "$MC/ASM/interp/mk_demo.py" "$MC/ASM/interp/mcbasic.asm" "$TMP/mcbasic_demo.asm"
 for n in mcbasic mcbasic_demo; do
-  ( cd "$MC/ASM" && mono "$ASMEXE" "$TMP/$n.asm" >/dev/null )   # macros.txt is read from the ASM dir
+  ( cd "$MC/ASM" && "$ASMEXE" "$TMP/$n.asm" >/dev/null )   # macros.txt is read from the ASM dir
   cp "$TMP/$n.txt" "$TMP/$n.hex"
 done
 python3 "$MC/BASIC/tools/mk_8bw_ram.py" "$MC/BASIC/optimisation/pbasic_showcase.bas" "$TMP/ram_pbasic.hex" >/dev/null

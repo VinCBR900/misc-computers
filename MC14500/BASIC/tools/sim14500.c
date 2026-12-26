@@ -1,5 +1,5 @@
 /*
- * sim14500.c  --  MC14500 "computer" simulator  (v1.2, Dec 2026)
+ * sim14500.c  --  MC14500 "computer" simulator  (v1.3, Dec 2026)
  *
  * Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
  *
@@ -49,6 +49,11 @@
  *   --raw              Write every transmitted byte to stdout unchanged.
  *   --verbose          Trace every instruction to stderr.  Very slow.
  *   --stats            Print clock/instruction counts and final state on exit.
+ *   --rtnskip          Make RTN also skip the next instruction, as a real MC14500B
+ *                      does (the Verilog model of the board does not: RTN just
+ *                      clears mar there).  For checking that code written for the
+ *                      board (assembler v1.2 starts mar loads with "rtn; nopo 0")
+ *                      also runs on a real ICU.
  *   --load-addr N      Load address for a .bin ROM (default 0).
  *   --ram FILE         Preload the data RAM from text hex in LOGICAL order
  *                      (byte 0 = page 0 offset 0 ... byte 2047 = page 7 offset
@@ -144,6 +149,10 @@
  *
  * VERSION HISTORY (Newest First)
  *
+ * v1.3 -- ADDED: --rtnskip (RTN also skips the next instruction, as on a real
+ *        MC14500B), used to check the assembler's "rtn; nopo 0" mar loads.
+ *        Default behaviour unchanged.  Old version in archive/sim14500_v1.2.c.
+ *
  * v1.2 -- PORTABILITY: builds with strict -std=c99 and TCC; Windows stdout and
  *   --ramdump are binary (no CR CR LF / CRLF dumps); removed %zu/%llu; .bin
  *   extension test is case-insensitive.
@@ -199,7 +208,7 @@ static uint64_t clks, instrs;
 
 /* ---- options / run control ------------------------------------------------ */
 static uint64_t maxclks = DEFAULT_MAXCLK, idleclks = 0;
-static int opt_hex, opt_raw, opt_verbose, opt_stats, opt_upper;
+static int opt_hex, opt_raw, opt_verbose, opt_stats, opt_upper, opt_rtnskip;
 static uint32_t load_addr;
 static long pctrace_n, pc_changes;
 static const char *ramfile, *ramdumpfile, *basfile;
@@ -405,7 +414,7 @@ static void step(void) {
     case 10: ien = (uint8_t)d; break;               /* raw DATA, not gated      */
     case 11: oen = (uint8_t)d; break;
     case 12: next_pc = dr; break;
-    case 13: mar = 0; break;                        /* RTN clears mar, no skip  */
+    case 13: mar = 0; next_skip = opt_rtnskip; break;   /* RTN clears mar; skips only with --rtnskip */
     case 14: next_skip = (rr == 0); break;
     case 15: ram_write(); break;
     }
@@ -552,6 +561,7 @@ static void usage(FILE *o) {
     "  --raw              print every transmitted byte unchanged\n"
     "  --verbose          trace every instruction to stderr (very slow)\n"
     "  --stats            print counts and final state on exit\n"
+    "  --rtnskip          RTN also skips the next instruction (real MC14500B)\n"
     "  --load-addr N      load address of a .bin ROM (default 0)\n"
     "  --ram FILE         preload data RAM (logical order text hex, like tb +ram=)\n"
     "  --bas FILE         preload a BASIC program into the interpreter's store\n"
@@ -610,6 +620,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--raw"))       opt_raw = 1;
         else if (!strcmp(a, "--verbose"))   opt_verbose = 1;
         else if (!strcmp(a, "--stats"))     opt_stats = 1;
+        else if (!strcmp(a, "--rtnskip"))   opt_rtnskip = 1;
         else if (!strcmp(a, "--load-addr")) load_addr = (uint32_t)num(need(argc, argv, &i));
         else if (!strcmp(a, "--ram"))       ramfile = need(argc, argv, &i);
         else if (!strcmp(a, "--ramdump"))   ramdumpfile = need(argc, argv, &i);

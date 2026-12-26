@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# regress.sh -- v1.13
+# regress.sh -- v1.14
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the
 #   transmitted bytes (+hex mode) with the expected hex. Prints PASS/FAIL
@@ -13,6 +13,9 @@
 # Clobbers: build products next to each test source.
 #
 # History:
+#   v1.14 -- 28 tests: added asm_opt (tools/asmoptcheck.py: assembler options, the RR lint,
+#           Tholin's programs built every way, differential fuzz; always runs on the C simulator
+#           sim14500, built with gcc when missing). Old version in archive/regress_v1.13.sh.
 #   v1.13 -- 27 tests: added interp_hint (set hint: the GOTO hint of mcbasic v1.4,
 #           interp_test.py v1.11). The old version is in archive/regress_v1.12.sh.
 #   v1.12 -- 26 tests: added rset_test (the assembler's rset directive on the
@@ -74,8 +77,10 @@ WALLCAP=300 bash "$HERE/$RUNSIM" test_pgms/rset_test.asm "$OUT/rset_test.out" +h
 got=$(tr -s ' \n' ' ' < "$OUT/rset_test.out" 2>/dev/null | sed 's/ $//')
 exp=$(tr -s ' \n' ' ' < "$MC14500_ROOT/ASM/test_pgms/rset_test.expect" | sed 's/ $//')
 if [ "$got" == "$exp" ]; then echo "PASS rset_test"; pass=$((pass+1)); else echo "FAIL rset_test"; fail=$((fail+1)); fi
-# rset_errors: assembler-only checks of the rset directive (needs asm.exe and mono)
+# rset_errors: assembler-only checks of the rset directive (needs asm14500)
 if "$PY" "$HERE/rsetcheck.py" >"$OUT/rset_errors.out" 2>&1; then echo "PASS rset_errors"; pass=$((pass+1)); else echo "FAIL rset_errors (see $OUT/rset_errors.out)"; fail=$((fail+1)); fi
+# asm_opt: assembler options / lint / Tholin's programs / fuzz (needs asm14500, gcc or sim14500)
+if "$PY" "$HERE/asmoptcheck.py" "$MC14500_ROOT" >"$OUT/asm_opt.out" 2>&1; then echo "PASS asm_opt"; pass=$((pass+1)); else echo "FAIL asm_opt (see $OUT/asm_opt.out)"; fail=$((fail+1)); fi
 # interpreter: typed lines in, full transcript out, against the Python model
 # interp NAME SET ASM [IDLECLKS] [+ram=file]
 interp() {

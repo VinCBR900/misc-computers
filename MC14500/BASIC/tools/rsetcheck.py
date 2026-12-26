@@ -1,31 +1,34 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
-# rsetcheck.py -- v1.0
+# rsetcheck.py -- v1.1
 #
 # WHAT: checks the assembler side of the `rset` directive (ASM/instructions.md,
-#   assembler v1.1): bad rset lines are rejected with the documented message and
+#   asm14500): bad rset lines are rejected with the documented message and
 #   leave no output files; a good line assembles to the same bytes every time
 #   (the ordering search is deterministic), to the size the assembler reports and
 #   to fewer bytes than the equivalent ldmi list. What the generated code DOES on
 #   the hardware is checked by test_pgms/rset_test.asm (run by regress.sh).
-# USAGE: python3 rsetcheck.py       Env: ASMEXE (default <repo>/asm.exe),
-#   MC14500_ROOT (default: found from this file's location). Needs mono (or a
-#   native asm.exe on Windows). Prints PASS/FAIL per check; exit status = failures.
+# USAGE: python3 rsetcheck.py       Env: ASMEXE (default <repo>/asm14500, built from
+#   ASM/asm14500.c when missing; see asmexe.py), MC14500_ROOT (default: found from
+#   this file's location). Prints PASS/FAIL per check; exit status = failures.
 # OUTPUT: one line per check and a total.
 # CLOBBERS: nothing in the tree (works in a temporary directory with a copy of
 #   macros.txt).
 #
 # HISTORY
+#   v1.1 -- runs the native C assembler asm14500 (no mono). Old version in archive/rsetcheck_v1.0.py.
 #   v1.0 -- initial version (12 error cases, determinism, size).
 # ============================================================================
 import os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from asmexe import asm_path
 ROOT = os.environ.get("MC14500_ROOT") or os.path.abspath(os.path.join(HERE, "..", ".."))
-ASMEXE = os.environ.get("ASMEXE") or os.path.join(os.path.dirname(ROOT), "asm.exe")
+ASMEXE = asm_path(ROOT)
 MACROS = os.path.join(ROOT, "ASM", "macros.txt")
-RUN = (["mono"] if shutil.which("mono") else []) + [ASMEXE]
+RUN = [ASMEXE]
 
 def assemble(text):
     """Assemble `text` in a fresh directory. Returns (stdout, bin bytes or None)."""

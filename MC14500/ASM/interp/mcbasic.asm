@@ -1,13 +1,14 @@
 ; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-; mcbasic.asm -- v1.5
+; mcbasic.asm -- v1.6
 ; MC14500 Tiny BASIC. Assemble from the ASM directory:
-;     mono asm.exe interp/mcbasic.asm
+;     asm14500 interp/mcbasic.asm        (the C assembler, ASM/asm14500.c; the ROM is interp/mcbasic.bin,
+;                                         the listing interp/mcbasic.lst)
 ;
 ; Ported from  PicoBASIC6502 v2.1
 ; https://github.com/VinCBR900/65c02-Tiny-BASIC
 ; 
 ; Usage: serial terminal on the UART (UART_rx = I/O 10). After reset it prints
-; the banner "MC14500 pBASIC V1.5" and then the prompt "> ".
+; the banner "MC14500 pBASIC V1.6" and then the prompt "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
 ; the program (see below); any other line is executed at once. Statements are
@@ -28,7 +29,7 @@
 ;     RUN                   run the program from its first line
 ;     END                   stop the program
 ;     NEW                   erase the program (variables are kept)
-;     LIST                  print the program (it does not stop a run)
+;     LIST                  print the program, then end the run (like END)
 ;
 ; <expr>: decimal numbers, variables A-Z, one unary minus, parentheses (5
 ; deep), binary + - * / = < strictly left to right (no precedence); = and <
@@ -76,7 +77,11 @@
 ;     letters must be upper case (except inside PRINT strings).
 ;   - 40-character input line, no editing keys, no input buffering: the
 ;     terminal must send characters slowly enough for the echo to finish.
-;   - LIST prints the line number then one space, then the stored text.
+;   - LIST prints the line number then one space, then the stored text. It does
+;     not save the interpreter pointer (that saves 148 bytes): when it is the
+;     statement of a running program ("IF A LIST", or a line of the program) the
+;     program stops after the listing, as with END; it cannot be used to list
+;     part-way through a run.
 ;   - Serial timing constants are uncalibrated placeholders.
 ;   - The banner text is a literal in the `rset` line before `main:` (ROM cannot
 ;     be read as data): change the version in BOTH the header and the banner.
@@ -86,8 +91,9 @@
 ; Page-0 map (approved): 0-7 T0-T3 scratch words (lo,hi); 8-9 IP; 10-11 PE
 ; (program end); 12-13 LP (saved pointer); 14-30 misc scratch (30 = PDEP,
 ; parenthesis depth); 32-83 VARS A-Z;
-; 84-124 IBUF; 125-148 return slots; 149 PTMP; 150-153 GOTO hint; 154-249 stack (parenthesis
-; frames only: 10 bytes a level, 5 levels); 250 SPADDR; 252-255 call slots.
+; 84-124 IBUF; 125-199 return slots (24 cells, see the equ block; the rest of the range is
+; spare); 149 PTMP; 150-153 GOTO hint; 200-249 stack (parenthesis frames only: 10 bytes a
+; level, 5 levels); 250 SPADDR; 252-255 call slots.
 ;
 ; Return slots (v1.2): `call` leaves the return address in RAM[255:254], which the
 ; next call overwrites, so a routine that calls others used to push it on the
@@ -102,7 +108,7 @@
 ; into a routine that ends with a plain `return` (the address is not in
 ; 254/255); (3) every call site uses `calls` (a plain `call` would return
 ; through stale cells); (4) a new routine that calls another gets a slot pair
-; (no cells are free now: 150-153 hold the GOTO hint). The routines are listed in the history entry v1.2. A
+; (two free cells of 125-199 other than 149-153, see the equ block). The routines are listed in the history entry v1.2. A
 ; routine that calls nothing is a plain leaf (call/return). There is no
 ; `enter`/`leave` use left (push_ret and leave_ret are gone).
 ;
@@ -238,6 +244,28 @@
 ;              sign-fix tail (-109); pnum is entered through the incip that consumes
 ;              its first digit (-114 bytes, +17 instructions per number, loop +0.2%).
 
+;   v1.6 -- size and speed pass 6 (ROM 22,375 -> 19,988 bytes, -2,387 = -10.7%; the loop
+;           benchmark runs 9.3% fewer clocks, the Mandelbrot point 8.4%, a loop after 20
+;           lines 9.3%, the showcase up to one Mandelbrot row 8.1%; output identical,
+;           tools/regress.sh 28/28). The Verilog is unchanged. Banner V1.6.
+;           1. The assembler (asm14500 v1.0): "callhi" drops the high-byte half of a call
+;              whose RAM[255] already holds the right value, "regs" drops redundant
+;              "ld 0"/"ldc 0" and shifts only the changed bits of a mar load, and the
+;              "call" macro loads the low block first (-1,811 bytes together, 0 changes
+;              to this source; see ASM/instructions.md).
+;           2. The return-slot cells (equ block) were reassigned so that the high/low
+;              address bytes of a slot differ in few bits (-377 bytes).
+;           3. LIST no longer saves and restores the interpreter pointer (-148 bytes and
+;              the loop exits through dsp_stop). KNOWN LIMITATION: a LIST that runs as
+;              a statement of a program ends the run like END.
+;           4. Fall-throughs instead of jumps (-51 bytes, the hottest path first):
+;              dsp_sv falls into dispatch_ret, isletter into ret_common, put into
+;              incip and atom0's variable path into atom0_ret (the number and "(" paths
+;              and the error tail jump). LIST into END's dsp_stop gains nothing (the
+;              loop test needs its own jump either way) and a skipped block of at least
+;              36 bytes leaves no room for the one-instruction "skz" skip or an "oen"
+;              gated block (only sto/stoc are gated; str, nopo, jmp are not).
+
 T0LO equ 0
 T0HI equ 1
 T1LO equ 2
@@ -273,32 +301,35 @@ VARS equ 32
 VAREND equ 84
 IBUF equ 84
 SPADDR equ 250
-; private return slots (page 0): MSB, LSB of the return address of each routine
-SKSPH equ 125
-SKSPL equ 126
-PNUMH equ 129
-PNUML equ 130
-FNDLH equ 131
-FNDLL equ 132
-CRLFH equ 135
-CRLFL equ 136
-GETLH equ 137
-GETLL equ 138
-PRDGH equ 139
-PRDGL equ 140
-PR16H equ 141
-PR16L equ 142
-DSPH equ 143
-DSPL equ 144
+; private return slots (page 0): MSB, LSB of the return address of each routine. The cells
+; are not adjacent pairs: they were chosen (local search with the real assembler, v1.6) so
+; that the mar loads of neighbouring slot accesses differ in few bits and the assembler's
+; regs optimiser can shorten them; any free cell of 125-199 (except 149-153) would work.
+SKSPH equ 128
+SKSPL equ 192
+PNUMH equ 141
+PNUML equ 198
+FNDLH equ 130
+FNDLL equ 193
+CRLFH equ 136
+CRLFL equ 196
+GETLH equ 125
+GETLL equ 190
+PRDGH equ 144
+PRDGL equ 164
+PR16H equ 142
+PR16L equ 199
+DSPH equ 133
+DSPL equ 194
 ; the recursive group's slots (saved and restored around a '(' by atom0)
-E1H equ 127
-E1L equ 128
-GRH equ 133
-GRL equ 134
-ATH equ 145
-ATL equ 146
-A0H equ 147
-A0L equ 148
+E1H equ 160
+E1L equ 168
+GRH equ 176
+GRL equ 172
+ATH equ 162
+ATL equ 186
+A0H equ 138
+A0L equ 197
 PTMP equ 149          ; scratch pointer of atom0's parenthesis push and pop
 ; GOTO hint (v1.4): the line number and header address of the last GOTO target, so a
 ; loop's back-edge need not scan the program from the top (HPHI = 0: no hint)
@@ -340,7 +371,7 @@ cv_lp:
 ; return through stale cells). IBUF is free until getline fills it. rset needs
 ; IEN = OEN = 1 (after `setup`), writes the current page (0) and clobbers RR, mar
 ; and dob. Keep the text in step with the version in the header.
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.5\r"
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.6\r"
 	calls pr_str,DSPH,DSPL
 
 ; main -- the read-eval loop; falls through the editor, run loop and error
@@ -562,8 +593,12 @@ isletter:
 	adi_nz dia,VARS
 	str                  ; RAM[VAROFF] = VARS + 2*(CHAR-'A')
 	ld 12
-	sto cf
-	jmp ret_common
+	sto cf               ; (falls through into ret_common: isletter is the hottest leaf)
+
+; ret_common -- the shared plain `return` that leaf routines end with (`jmp ret_common`:
+; 17 bytes instead of an inline 52-byte return). Never changes zf.
+ret_common:
+	return
 
 ; atom0 -- slot routine (A0). Decimal number (pnum), variable A..Z or '(' expr ')'.
 ; Anything else: ERR = '0', T0 = 0, IP not advanced.
@@ -610,8 +645,9 @@ at_nd:
 	loda IPHI
 	inc_nz dia           ; (cf is 1 here)
 	str
-at_vi:
-	jmp atom0_ret
+at_vi:                   ; (falls through into atom0_ret: variables are the commonest atom)
+atom0_ret:
+	return A0H,A0L
 at_par:
 	loda PDEP
 	eqli dia,5
@@ -771,8 +807,7 @@ at_bad:                  ; not a number, variable or '(' (also: missing ')',
 	ldmi ERR,0x30        ; nested too deep): ERR '0', T0 = 0
 	ldmi T0LO,0
 	str T0HI
-atom0_ret:
-	return A0H,A0L
+	jmp atom0_ret
 
 ; prdig -- non-leaf. Divides one decimal digit out of the value in T1 by the
 ; power of ten in T3 (T1 -= T3 while T1 >= T3), printing the digit unless it
@@ -922,8 +957,13 @@ dsp_sv:
 	loda VSAVE
 	ldr1 mar,dia
 	cpy dib
-	str
-	jmp dispatch_ret
+	str                  ; (falls through into dispatch_ret: the commonest statement)
+
+; dispatch_ret -- the one return of dispatch; the statements end with `jmp dispatch_ret`
+; (17 bytes instead of an inline return), the assignment store above falls into it.
+dispatch_ret:
+	return DSPH,DSPL
+
 dsp_e4:
 	ldmi ERR,0x34
 	jmp dispatch_ret
@@ -1048,16 +1088,16 @@ dsp_stop:
 	ldmi JUMP,1
 	jmp dispatch_ret
 
-; LIST: prints every stored line as "<number> <text>". IP is saved in LP and
-; restored, so LIST also works inside a running program.
+; LIST: prints every stored line as "<number> <text>", then ends the run like END
+; (IP is not saved: it walks the program text and finishes at PE, so the jump out
+; of the loop goes to dsp_stop, whose IP = PE is then a no-op).
 dsp_list:
-	cpw IPLO,IPHI,LPLO,LPHI
 	ldmi IPLO,0
 	ldi dob,1
 	str IPHI
 sli_lp:
 	call ipispe
-	jc sli_end
+	jc dsp_stop
 	call fetch
 	str T0LO
 	call incip
@@ -1080,10 +1120,6 @@ sli_ch:
 sli_nl:
 	calls crlf,CRLFH,CRLFL
 	jmp sli_lp
-sli_end:
-	cpw LPLO,LPHI,IPLO,IPHI
-dispatch_ret:
-	return DSPH,DSPL
 
 ; ipispe -- leaf. cf = 1 if IP == PE (end of the program text), else 0.
 ; Clobbers: dr, dia, dib, dob, mar, cf, zf, rr, RAM[254/255]
@@ -1118,9 +1154,26 @@ put:
 	pagr dia
 	ldr mar,dib
 	str                  ; RAM[page:offset] = dob
-	page 0
-	jmp incip            ; IP + 1, returns to the caller (zf = 0)
-pt_full:
+	page 0               ; (falls through into incip: IP + 1, returns to the caller, zf = 0)
+
+; incip -- leaf. IP = IP + 1 (16-bit). The high byte is only touched when the low
+; byte wraps (1 time in 256), and then with a plain inc_nz (the carry is known to
+; be 1), which saves the instructions of incc_nz on the other 255 times.
+; Inputs:  RAM[IPLO], RAM[IPHI]
+; Outputs: RAM[IPLO], RAM[IPHI] incremented; cf = carry out of IPLO (so 0 unless
+;          IPLO wrapped); zf kept
+; Clobbers: dr, dia, dob, mar, cf, rr, RAM[254/255] (via call/return)
+incip:
+	loda IPLO
+	inc_nz dia
+	str
+	jnc ret_common       ; no carry into the high byte
+	loda IPHI
+	inc_nz dia           ; (cf is 1 here)
+	str
+	jmp ret_common
+
+pt_full:                 ; put: the store is full
 	ldmi ERR,0x33
 	jmp ret_common
 
@@ -1284,23 +1337,6 @@ fetch:
 	page 0
 	str CHAR
 	return
-
-; incip -- leaf. IP = IP + 1 (16-bit). The high byte is only touched when the low
-; byte wraps (1 time in 256), and then with a plain inc_nz (the carry is known to
-; be 1), which saves the instructions of incc_nz on the other 255 times.
-; Inputs:  RAM[IPLO], RAM[IPHI]
-; Outputs: RAM[IPLO], RAM[IPHI] incremented; cf = carry out of IPLO (so 0 unless
-;          IPLO wrapped); zf kept
-; Clobbers: dr, dia, dob, mar, cf, rr, RAM[254/255] (via call/return)
-incip:
-	loda IPLO
-	inc_nz dia
-	str
-	jnc ret_common       ; no carry into the high byte
-	loda IPHI
-	inc_nz dia           ; (cf is 1 here)
-	str
-	jmp ret_common
 
 ; skipsp -- slot routine (SKSP) without calls: fetch and incip are inlined, so a
 ; call costs one pass of the loop (about 100 instructions) when there is nothing to
@@ -1750,9 +1786,4 @@ at_pos:
 	calls atom0,A0H,A0L
 atom_ret:
 	return ATH,ATL
-
-; ret_common -- the shared plain `return` that leaf routines end with (`jmp ret_common`:
-; 17 bytes instead of an inline 52-byte return). Never changes zf.
-ret_common:
-	return
 	end
