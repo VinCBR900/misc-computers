@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC port — handover (v3.8, interpreter V1.7)
+# MC14500 Tiny BASIC port — handover (v3.9, interpreter V1.7)
 
 Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -10,12 +10,32 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.7.md`, `archive/HANDOVER_v3.6.md`, `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.8.md`, `archive/HANDOVER_v3.7.md`, `archive/HANDOVER_v3.6.md`, `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
 
 ## Status in one line
+
+**v3.9 (documentation and tools only; the interpreter is still V1.7, 19,668 B): size and
+speed optimisation is closed, and the differences between the Verilog model, the KiCad
+sheet and a real MC14500B are written down.** `optimisation_summary.md` has every pass in
+one table (ROM 28,894 B for the straight port, 18,991 B at v1.1, 19,668 B now; loop
+benchmark -70.6% and Mandelbrot point -78.3% clocks against v1.1), what each kind of
+change cost, the ideas left and why they were not done. `VerilogImpl/computer/ARCHITECTURE.md`
+v1.1 has the new section "Model, schematic and silicon": five differences between the chip
+and `MC14500.v` (the important one: **a real MC14500B skips the instruction after `rtn`,
+the model does not**), eight between the sheet and `computer.v` (the sheet clocks U22/U24
+from CLK2, cannot clear the counters in reset as drawn, has no `S0_win` gate, no page latch
+and no receive pin), with evidence and what each fix would change. Results that matter to
+the software: the ROM is safe either way on the `rtn` question (the model with the skip
+added passes all 29 tests, `tools/hwvariants.sh rtnskip`), no `skz` or `rtn` site in
+`mcbasic.bin` skips an instruction on ports 1 to 4 (`tools/skipscan.py`), and the model's
+timing is only right for one CPU clock phase (the sheet's DIA/DIB clock or the opposite CPU
+phase fails 15 of 15 quick tests). Open: scope X1 against X2 on the board. New tools:
+`hwvariants.sh` v1.0, `skipscan.py` v1.0, `regress.sh` v1.16 (`QUICK=1`). The Verilog is
+unchanged.
+
 
 **V1.7 (assembler pass 2: partial `dr` loads and `callslo`): `mcbasic.asm` v1.7 is 19,668 bytes
 (-320 vs v1.6, -1.6%; 13,100 of the 32,768 free), banner `MC14500 pBASIC V1.7`,
@@ -589,7 +609,8 @@ again at step 8.
   (`showcase.bas`, 20 lines), and the receive path has no buffering, so the
   terminal must pace characters (about one per echo time). A ROM copy would
   cost ~18 bytes of ROM per program byte, so it is not planned.
-- **KiCad files** (`MC14500/KiCad`, last changed in 2023) predate the v1.x
+- **KiCad files** (`MC14500/KiCad`, last changed in 2023; the full list of differences with
+  fixes is in `VerilogImpl/computer/ARCHITECTURE.md` v1.1) predate the v1.x
   changes: no page latch, no UART_rx, old DIA/DIB load gating, and the DIA/DIB
   shift registers clocked from CLK2 where `computer.v` uses /CLK2. The sheet
   also has no reset source and no serial connector.
@@ -597,8 +618,10 @@ again at step 8.
   board drives X2 and `MC14500.v` sets X1 = X2. Unconfirmed on silicon: the
   model fails if its CPU is clocked on the opposite phase, and as modelled at
   4 MHz the instruction setup is short of the datasheet's 400 ns minimum.
-- **`rtn` skip** is modelled only by `sim14500 --rtnskip` (not in `MC14500.v`); the
-  assembler's `rtn` + `nopo 0` works either way (see `instructions.md`, "Skipped
+- **`rtn` skip** (a real MC14500B skips the next instruction; datasheet and handbook) is
+  modelled only by `sim14500 --rtnskip`, not in `MC14500.v`; adding it to the model is
+  optional and passes all 29 tests (`hwvariants.sh rtnskip`), left for the owner as it
+  changes the Verilog; the assembler's `rtn` + `nopo 0` works either way (see `instructions.md`, "Skipped
   instructions and RTN").
 - Apply the tight RX poll to the older tests? (default: no.)
 - `>` is not built (write `B<A`); ROM is 19,668 of 32,768 bytes (13,100 free,
@@ -826,7 +849,9 @@ MC14500 files were touched.
 
 ## Next steps, in order
 
-1. Optimisation plan items 1-5 (above), one version each.
+1. (Optimisation is closed at V1.7, see `optimisation_summary.md`; the plan items above are
+   history.) Settle the board questions in `VerilogImpl/computer/ARCHITECTURE.md`: scope
+   X1 against X2, then the sheet fixes S1 to S4.
 2. Re-check the 8bitworkshop page in the browser after any `computer.v` or
    `mc14500_top.v` change (the first run is done; the default branch holds
    `mc14500_8bitworkshop/`).
@@ -851,16 +876,16 @@ set, and check by mutation that the new cases fail for a broken copy.
   `archive/` (`Program_v1.2.cs.txt`, `instructions_pre_asm14500.md`, `macros_pre_stack.txt`, `macros_pre_pagr.txt`,
   `instructions_pre_stack.md`, `instructions_pre_pagr.md`,
   `instructions_pre_rr.md`).
-- `MC14500/VerilogImpl/computer/` — `computer.v` (v1.2), `ARCHITECTURE.md` (v1.0,
-  hardware reference: block diagram, ports, timing, 12 open issues), `tb.v`
+- `MC14500/VerilogImpl/computer/` — `computer.v` (v1.2), `ARCHITECTURE.md` (v1.1,
+  hardware reference: block diagram, ports, timing, model/sheet/silicon differences, 12 open issues), `tb.v`
   (v1.4), `bench.cpp` (v1.1), `archive/` (`computer_v1.1.v`, `tb_v1.0.v` stock,
   `tb_v1.1.v`, `tb_v1.2.v`, `tb_v1.3.v`, `bench_v1.0.cpp`).
 - `mc14500_8bitworkshop/` (repository root) — the 8bitworkshop project, see
   the port section.
-- `MC14500/BASIC/` — this file, `pBASIC65c02.asm` (reference interpreter,
+- `MC14500/BASIC/` — this file, `optimisation_summary.md` (closing summary of all passes), `pBASIC65c02.asm` (reference interpreter,
   NMOS v2.1), `tools/` (`build.sh`, `runsim.sh`, `runsim_c.sh` + `sim14500.c` v1.4, `arithcheck.py`,
-  `regress.sh` v1.15 with the older versions in `tools/archive/`, `rsetcheck.py`, `asmexe.py`, `asmoptcheck.py`, `fuzz_asmopt.py`, `simbascheck.py`, `simulator_and_assembler.md` v1.2, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
+  `regress.sh` v1.16 with the older versions in `tools/archive/`, `hwvariants.sh` (model variants: RTN skip, sheet clocks), `skipscan.py` (skip sites in a ROM), `rsetcheck.py`, `asmexe.py`, `asmoptcheck.py`, `fuzz_asmopt.py`, `simbascheck.py`, `simulator_and_assembler.md` v1.2, `perf/prof.py`, `perf/progrun.py`, `ide_engine/`), `optimisation/`
   (`goto_hint.patch` against V1.0 and the benchmark programs), `archive/`
-  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md` to `HANDOVER_v3.7.md`).
+  (`HANDOVER_v1.md`, `HANDOVER_v2.4.md`, `HANDOVER_v3.0.md` to `HANDOVER_v3.8.md`).
 - Generated and ignored: `asm14500`, `sim14500` (built by `runsim_c.sh`), `obj_dir/`, `ASM/**/*.txt` (assembler
   output, except `macros.txt`), `ASM/interp/gen/`, `*.bin`, `*.lst`.

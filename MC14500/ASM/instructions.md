@@ -3,10 +3,16 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.11
+# Macro / ISA documentation -- v1.12
 
 ## Changelog
-- v1.11 (this revision): assembler `asm14500.c` v1.1. New optimisation `dr` (partial
+- v1.12 (this revision): documentation only. "Skipped instructions and RTN" now carries the
+  measured results (the model with the datasheet's RTN skip passes all 29 regress tests; no
+  `skz` or `rtn` site in `mcbasic.bin` skips an instruction on ports 1 to 4) and points to
+  `VerilogImpl/computer/ARCHITECTURE.md` v1.1 for the full list of differences between the
+  chip, the model and the KiCad sheet. The statement that the assembler does not use `rtn`
+  was stale and is corrected. Old version in `archive/instructions_pre_hwdiff.md`.
+- v1.11: assembler `asm14500.c` v1.1. New optimisation `dr` (partial
   `ldi dr` loads, switch `-nodr`) and `callhi` for the private return slots: new macro
   `callslo [addr],{msb},{lsb}` (`calls` without the high-byte store, 34 bytes; the assembler
   chooses it by itself). Optimisation rounds 60 -> 80. Section "Optimisations" and the
@@ -207,7 +213,7 @@ Future revisions of this computer may use ring-shifters for dia and dib to prese
 
 The Destination Register, dr, is special as it is 16 bits wide (the program counter uses 15 of them), and bits need to be shifted in MSB first. It buffers the value the program counter will be set to when a `jmp` is executed by the MC14500.
 
-The `rtn` instruction of the MC14500 has been wired to clear the mar to 0, to make address setup faster, though the macro assembler currently does not yet use this in any way. Theoretically, it is possible to use this to skip shifting in the leading zeroes of an address.
+The `rtn` instruction of the MC14500 has been wired to clear the mar to 0, to make address setup faster, and the assembler's register optimiser uses this (`regs`, below) to skip shifting in the leading zeroes of an address.
 
 ## Skipped instructions and RTN
 
@@ -218,7 +224,7 @@ Only `skz` skips. The CPU runs a skipped instruction as a `nopo`, but its I/O ad
 
 Do not skip over an instruction that addresses ports 1 to 4 unless that is intended. `computer.v` and `sim14500` both behave this way. Whether a real MC14500B pulses FLAG O for a skipped instruction has not been checked.
 
-On a real MC14500B the datasheet says `rtn` also skips the next instruction. The CPU model in `MC14500.v` does not implement that skip, and `sim14500` only does with `--rtnskip`. The assembler's register optimiser (`regs`, below) uses `rtn` to clear `mar` and always writes `rtn` followed by `nopo 0`: on the models `nopo 0` is an ordinary no-op, on a real MC14500B it is the instruction `rtn` skips, so the code is the same on both. The one visible difference is timing (`rtn` + `nopo 0` is two instructions where the removed shifts were up to eight); a program that counts instructions for a delay must be assembled with `-noregs`. `sim14500 --rtnskip` runs the same code with the datasheet behaviour; `BASIC/tools/regress.sh` (test `asm_opt`) fuzzes both.
+On a real MC14500B the datasheet says `rtn` also skips the next instruction. The CPU model in `MC14500.v` does not implement that skip, and `sim14500` only does with `--rtnskip`. The assembler's register optimiser (`regs`, below) uses `rtn` to clear `mar` and always writes `rtn` followed by `nopo 0`: on the models `nopo 0` is an ordinary no-op, on a real MC14500B it is the instruction `rtn` skips, so the code is the same on both. The one visible difference is timing (`rtn` + `nopo 0` is two instructions where the removed shifts were up to eight); a program that counts instructions for a delay must be assembled with `-noregs`. `sim14500 --rtnskip` runs the same code with the datasheet behaviour; `BASIC/tools/regress.sh` (test `asm_opt`) fuzzes both. The gate-level model passes all 29 regress tests with the skip added to `MC14500.v` (`BASIC/tools/hwvariants.sh rtnskip`, run on a copy; the repository's Verilog is unchanged), and `BASIC/tools/skipscan.py mcbasic.bin` finds 116 `skz` and 99 `rtn` sites, none of which skips an instruction on ports 1 to 4. Neither the model nor the datasheet settles whether a real chip pulses FLAG O for a skipped instruction, so code that skips an instruction on port 1 or 2 should be avoided. The full list of differences between the chip, the model and the KiCad sheet is in `VerilogImpl/computer/ARCHITECTURE.md`, "Model, schematic and silicon".
 
 ## ldi [reg],[imm]
 

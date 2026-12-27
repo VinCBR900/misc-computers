@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# regress.sh -- v1.15
+# regress.sh -- v1.16
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the
 #   transmitted bytes (+hex mode) with the expected hex. Prints PASS/FAIL
@@ -9,10 +9,14 @@
 #   Env: RUNSIM (default runsim.sh) selects the runner: RUNSIM=runsim_c.sh runs
 #   the same tests on the C simulator (sim14500.c) instead of Verilator.
 #   PY (default python3) names the Python interpreter, e.g. PY=python on Windows.
+#   QUICK=1 stops after the first 15 tests (the programs up to ram_preload_test, a few
+#   minutes on Verilator); used by hwvariants.sh. The summary line is the same.
 # Outputs: per-test output files in outdir (default a temp dir).
 # Clobbers: build products next to each test source.
 #
 # History:
+#   v1.16 -- QUICK=1 runs only the first 15 tests (for hwvariants.sh); no change to the tests.
+#           Old version in archive/regress_v1.15.sh.
 #   v1.15 -- 29 tests: added sim_bas (tools/simbascheck.py: sim14500 --bas preload of a BASIC
 #           text file against the interpreter's program store format; sim14500 v1.4 fixed
 #           lines being stored without the length byte). Old version in archive/regress_v1.14.sh.
@@ -75,6 +79,7 @@ got=$(tr -s ' \n' ' ' < "$OUT/macro_size_test.out" 2>/dev/null | sed 's/ $//')
 exp=$(tr -s ' \n' ' ' < "$MC14500_ROOT/ASM/test_pgms/macro_size_test.expect" | sed 's/ $//')
 if [ "$got" == "$exp" ]; then echo "PASS macro_size_test"; pass=$((pass+1)); else echo "FAIL macro_size_test"; fail=$((fail+1)); fi
 run ram_preload_test "11 22 33 44 a5 55 00" +ram="$MC14500_ROOT/ASM/test_pgms/ram_preload_test.hex"
+if [ -n "$QUICK" ]; then echo "passed=$pass failed=$fail"; exit $fail; fi
 # rset_test: 256 bytes (all of RAM page 1) out, so a longer clock limit than run() gives
 WALLCAP=300 bash "$HERE/$RUNSIM" test_pgms/rset_test.asm "$OUT/rset_test.out" +hex +idleclks=2000000 +maxclks=200000000 >/dev/null 2>&1
 got=$(tr -s ' \n' ' ' < "$OUT/rset_test.out" 2>/dev/null | sed 's/ $//')

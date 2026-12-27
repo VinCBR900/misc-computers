@@ -75,6 +75,7 @@ limitations.
 | File | What |
 |---|---|
 | `BASIC/HANDOVER.md` | Handover document to get you up and running |
+| `BASIC/optimisation_summary.md` | Closing summary of the size and speed optimisation (all versions in one table, what was not done and why) |
 | `ASM/Program.cs` | Assembler |
 | `ASM/instructions.md` | Instruction set overview |
 | `ASM/macros.txt` | Macro definitions (no comments allowed) |
@@ -83,7 +84,7 @@ limitations.
 | `BASIC/optimisation/pbasic_showcase.bas` | Preloaded Demo BASIC program including mandelbrot |
 | `VerilogImpl/mc14500` | MC14500 1-bit CPU verilog |
 | `VerilogImpl/computer`| Tholin's extended Computer Design |
-| `VerilogImpl/computer/ARCHITECTURE.md` | Hardware reference: block diagram, I/O ports, clocking, open issues (KiCad sheet differences) |
+| `VerilogImpl/computer/ARCHITECTURE.md` | Hardware reference: block diagram, I/O ports, clocking, open issues, and every difference between the real MC14500B, the Verilog model and the KiCad sheet with what fixing each changes |
 | `../mc14500_8bitworkshop` | Working directory for 8bitworkshop simulator which needs all files together |
 | `../mc14500_8bitworkshop/mc14500_top.v` | Top level verilog code that wraps `computer.v` with an IDE VDU terminal  |
 | `../mc14500_8bitworkshop/LICENSE` | Copy of the repository's MIT licence (the IDE ignores it) |
