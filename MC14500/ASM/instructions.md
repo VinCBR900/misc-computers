@@ -3,10 +3,16 @@
   Modifications Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Macro / ISA documentation -- v1.10
+# Macro / ISA documentation -- v1.11
 
 ## Changelog
-- v1.10 (this revision): the assembler is now the single-file C program
+- v1.11 (this revision): assembler `asm14500.c` v1.1. New optimisation `dr` (partial
+  `ldi dr` loads, switch `-nodr`) and `callhi` for the private return slots: new macro
+  `callslo [addr],{msb},{lsb}` (`calls` without the high-byte store, 34 bytes; the assembler
+  chooses it by itself). Optimisation rounds 60 -> 80. Section "Optimisations" and the
+  listing example updated; `interp/mcbasic.asm` v1.7 is 19,668 bytes. Previous text
+  archived as `archive/instructions_pre_dr.md`.
+- v1.10: the assembler is now the single-file C program
   `asm14500.c` (v1.0; gcc, clang or tcc, no mono). New section "The assembler
   (asm14500)": options, the optimisations `callhi` and `regs`, the register-state
   lint, the listing with its symbol table. New macro `calllo [addr]` (the low half of
@@ -110,9 +116,10 @@ cd MC14500/ASM
 |---|---|
 | `-verbose` | the listing expands every macro into its native instructions and lists what the optimisers removed; the console lists every register-optimiser site |
 | `-noopt` | no assembler optimisation at all (the bytes are exactly those of the original assembler) |
-| `-nocallhi` | no `callhi` |
+| `-nocallhi` | no `callhi` (neither for `call` nor for `calls`) |
 | `-noregs` | no register optimiser |
 | `-nortn` | the register optimiser does not use `rtn` + `nopo 0` to clear `mar` |
+| `-nodr` | no partial `dr` loads (part of the register optimiser; use it for code whose `jmp` is not reached through the return macros, see `dr`) |
 | `-nolint` | no warnings for `sti` / `ldi dob` that assume RR = 1 |
 | `-help` | print the options (`-h`, `--help`; every option also accepts a leading `--`) |
 
@@ -120,9 +127,11 @@ Output, next to the source (its name up to the last `.`): `.bin` (raw ROM image,
 
 ## Optimisations (on by default)
 
-The assembler repeats layout and analysis until the choices are stable (at most 60 rounds; if it cannot settle it assembles without them and says so). Each switch can be turned off separately, `-noopt` turns everything off. Together they take the unchanged v1.5 interpreter source from 22,375 to 20,564 bytes (-1,811) and the v1.6 source from 22,183 (`-noopt`) to 19,988, and save about 8% of the clocks, with no change to the source.
+The assembler repeats layout and analysis until the choices are stable (at most 80 rounds; if it cannot settle it assembles without them and says so). Each switch can be turned off separately, `-noopt` turns everything off. Together they take the unchanged v1.5 interpreter source from 22,375 to 20,564 bytes (-1,811) and the v1.7 source from 22,183 (`-noopt`) to 19,668, and save about 9% of the clocks, with no change to the source.
 
 - **callhi.** `call X` stores the high return-address byte in RAM[255] and the low byte in RAM[254]. When an earlier `call` in the same straight line of code already left the same high byte in RAM[255] (no label between, no instruction touching RAM[255], every callee in between a leaf), the call is assembled as `calllo X`: 17 bytes shorter. Which calls qualify depends on the final addresses (same 256-byte page), hence the iteration. Every site is reported (`Optimisation callhi line N: call X -> calllo: RAM[255] already holds $HH (stored by the call on line M); 17 bytes saved`).
+- **callhi for slots.** `calls X,H,L` writes the high byte of the return address to its own cell RAM[H], then the low byte to RAM[L]. When an earlier `calls` with the same H in the same straight line left the same high byte in RAM[H] (same 256-byte page, no label between), the high-byte store is dropped and the statement is assembled as `callslo X,H,L` (17 bytes shorter before the register optimiser). A call form can change a slot cell only through the routine it enters, so the assembler follows every path from that routine (jumps, nested `call` / `calls` / `callb`) and forgets the slots of every `calls` it meets: a routine that recurses into its own slot (`getrhs` -> `expr` -> `atom` -> `getrhs`) never qualifies, a leaf slot routine (`skipsp`, `prdig`, `crlf`) does. A statement that names the cell number (other than `calls`, `callslo` and `return`) forgets it too, a computed jump or an unknown label forgets every slot. As for RAM[255] it is assumed that nothing else writes a slot cell (a RAM-clearing loop, a pointer in `mar`). Reported as `Optimisation callhi line N: calls X,H,L -> callslo: RAM[H] already holds $HH (...)` and a line `Optimisation callshi: n of m calls sites shortened`. A hand-written `callslo` is accepted as written, with a warning when the high byte cannot be proven.
+- **dr.** `dr`, the jump register, is a 16-bit shift register (the newest bit enters at bit 0; bits 14..0 are the jump address), so `ldi dr,X` (15 shifts) can start from what `dr` already holds: after k shifts `dr` is (old << k) | the last k bits of X, which is X when the low 15-k bits of the old value are the high 15-k bits of X. The sweep tracks `dr` as a constant and emits only the last k shifts (none when `dr` already holds X). `dr` is known after reset (0), after `ldi dr,X` until another store to I/O address 0, and at the first instruction after an unconditional `jmp` (so after a call returns, and at a routine entered by falling in after a `jmp` or `return`): a taken `jmp` loads the program counter from `dr`, so `dr` then equals the address of that instruction. A conditional jump that is not taken keeps its value. It is forgotten at labels that can be fallen into, in `rset` blocks and at any store to I/O address 0 the sweep cannot follow. Unlike the `mar` loads these decisions depend on addresses (the old and the new value are addresses), so a site is only shortened when the previous value is an address that is already final or `dr` simply holds X, and the iteration damps sites that keep changing (after 8 rounds a site whose length changes is assembled in full) and verifies each shortened load against the final layout. The assumption "the instruction after a call is reached by the callee's `return`, which leaves `dr` = the return address" holds for every callee that ends with the return macros; code that returns another way must be assembled with `-nodr`. Every site is reported (per site with `-verbose`) and `Optimisation dr: N bytes saved: ...`.
 - **regs.** A forward sweep over the native instructions tracks RR and `mar` where they are known constants: it removes `ld 0` / `ldc 0` when RR already has that value, shortens `ldi mar,X` (8 shifts) to the shifts that change `mar` (a shift register: after k shifts only the k newest bits differ from the old value shifted), and starts a load with `rtn` + `nopo 0` (RTN clears `mar`) when that is shorter. State is forgotten at labels, after `jmp` (so after every call return), inside `rset`, and the instruction after `skz` is never changed. Timing caveat: instruction counts change, so a program that times itself by counting instructions must use `-noregs`.
 - **call order.** `call` loads the low address block first (see `call`): the second `mar` load is then a one-shift partial load.
 
@@ -133,9 +142,9 @@ The assembler repeats layout and analysis until the choices are stable (at most 
 ## The listing (.lst)
 
 ```
-; MC14500 assembler asm14500 v1.0 -- listing of interp/mcbasic.asm
-; options: verbose=off, optimise=on (callhi=on, regs=on, rtn=on)
-; ROM image: 19988 bytes ($0000-$4E13)
+; MC14500 assembler asm14500 v1.1 -- listing of interp/mcbasic.asm
+; options: verbose=off, optimise=on (callhi=on, regs=on, rtn=on, dr=on)
+; ROM image: 19668 bytes ($0000-$4CD3)
 ; Optimisation callhi line 1071: call incip -> calllo: ... 17 bytes saved   (one line per site, then totals)
 ; Optimisation regs: 1888 bytes saved: 307 redundant ld 0 / ldc 0 removed (307), ...
 ;
@@ -252,7 +261,7 @@ Syntax: a list of `<addr>=<value>` items separated by commas; blanks are free.
 Example (the interpreter's banner: text at IBUF, CR as the end, and the interpreter pointer `IP` set to the text):
 
 ```
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.6\r"
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.7\r"
 ```
 
 The assembler prints `rset (line N): n cells in B bytes (ldmi would need 18*n)`. Measured: banner 22 cells 208 bytes (396), 64 random bytes 559 (1,152), 40 random cell/value pairs 371 (720). The order is found by a deterministic integer search (fixed seed, no floating point), so the same source always assembles to the same bytes; it is a good order, not proven the best one. Moving a table to a different start address can change the size by several percent: try a few (the banner is cheapest at IBUF itself, 208 bytes, against 214..229 for the other starts 85..105).
@@ -373,6 +382,7 @@ Example: `a_routine:` / `enter` / `call something` / `leave`
 `call` puts the return address in RAM 255/254, so a routine that calls another loses it (the software call stack above fixes that for routines that can recurse, at about 440 instructions per call: `enter` + `push_ret` + `leave_ret`). A routine that can never be active twice at once needs no stack: give it two RAM cells of its own and enter it with `calls`:
 
 - `calls [addr],{msb},{lsb}` -- like `call`, but the return address is written into RAM[msb] (bits 14..8) and RAM[lsb] (bits 7..0) instead of 255/254. 51 bytes, the same as `call`.
+- `callslo [addr],{msb},{lsb}` -- `calls` without the RAM[msb] store (34 bytes): correct only when RAM[msb] already holds the high byte of the return address. The assembler chooses it by itself (`callhi`, above); writing it by hand is accepted.
 - The routine ends with the existing `return {msb},{lsb}` (52 bytes, same as `return`), which reads the address back from its own cells. Calls and returns made inside it with plain `call`/`return` do not disturb the slot.
 
 No `enter`/`leave` and no helper routines: the whole cost over a leaf routine is zero. Example (`test_pgms/slot_call_test.asm`): `calls outer,OUTH,OUTL` ... `outer:` ... `return OUTH,OUTL`.

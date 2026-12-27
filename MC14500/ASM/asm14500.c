@@ -1,5 +1,5 @@
 /*
- * asm14500.c -- v1.0 (Dec 2026)
+ * asm14500.c -- v1.1 (Dec 2026)
  *
  * MC14500 assembler: a single-file C port of Program.cs v1.2 (the C# assembler
  * TholinStuff.MC14500ASM), for compiling with gcc, clang or TCC on Windows/Linux.
@@ -19,9 +19,10 @@
  *   -verbose   the listing expands every macro into its native instructions and
  *              lists what the optimiser removed; the console lists every register
  *              optimiser site
- *   -noopt     switch all assembler optimisations off (default: callhi and regs on)
+ *   -noopt     switch all assembler optimisations off (default: callhi, regs and dr on)
  *   -nocallhi  no callhi (see below);  -noregs  no register optimiser (see below)
  *   -nortn     the register optimiser does not use rtn + nopo 0 to clear mar
+ *   -nodr      no partial dr loads (see below; part of the register optimiser)
  *   -nolint    no warnings for "sti"/"ldi dob" that assume RR=1 without setting it
  *   -help      print this summary (also -h, --help); a leading "--" is accepted on
  *              every option
@@ -53,6 +54,20 @@
  * it assembles every call in full. Every optimised site is reported on the console and
  * in the listing. A hand-written "calllo X" is accepted as is (a warning is printed when
  * the analysis cannot prove the high byte).
+ * The same is done for the private return slots: "calls X,H,L" stores the high byte of the
+ * return address in the cell RAM[H], then the low byte in RAM[L]. When an earlier calls with
+ * the same H in the same straight line left the same high byte in RAM[H], and nothing in
+ * between can have rewritten the cell, it is assembled as "callslo X,H,L" (no high-byte
+ * store, 17 bytes shorter before the register optimiser). A call form can rewrite a cell
+ * only through the routine it enters: the analysis follows every path from that routine
+ * (through jumps and nested calls, calls and callb included) and collects the slots of the
+ * calls it meets, so a routine that recurses into its own slot (or calls another routine
+ * that does) clears the knowledge of that slot. A statement that names the cell number
+ * (other than calls, callslo and return) clears it as well; a computed jump or an unknown
+ * label counts as "may write every slot". This assumes, as for RAM[255], that no code
+ * writes a slot cell by another way (a RAM-clearing loop, a pointer in mar). -nocallhi
+ * switches both forms off; a hand-written "callslo" is accepted as is with a warning
+ * when the high byte cannot be proven.
  *
  * regs optimisation (on by default): a forward sweep over the native instructions
  * after macro expansion tracks RR and MAR where they are known constants. It removes
@@ -65,6 +80,24 @@
  * constants, not on addresses. The savings are reported on the console (per site with
  * -verbose) and in the listing. Timing caveat: a program that counts instructions for
  * delays must be assembled with -noregs.
+ *
+ * dr optimisation (on by default, part of the register optimiser): the jump register DR is
+ * a 16-bit shift register (the newest bit enters at bit 0; bits 14..0 form the jump
+ * address), so "ldi dr,X" (15 shifts) can start from what DR already holds: after k shifts
+ * DR is (old << k) | (the last k bits of X), which equals X when the low 15-k bits of the
+ * old value are the high 15-k bits of X. The sweep tracks DR as a constant and emits only
+ * the last k shifts (k = 0 when DR already holds X). DR is known: after "ldi dr,X" until
+ * another store to I/O address 0; after reset (0); and at the first instruction after an
+ * unconditional jmp (so also after a call returns and at a routine entry that follows a
+ * return or jmp), because a taken jmp loads the program counter from DR: DR then equals the
+ * address of that instruction. A statement that follows a conditional jump keeps the
+ * value (the jump was not taken). It is forgotten at labels that can be reached by
+ * falling in, in rset blocks and by any store to I/O address 0 it cannot follow. Unlike
+ * the mar loads the decisions depend on addresses, so the layout iteration damps them
+ * (after 8 rounds a site whose length keeps changing is assembled in full). Every site is
+ * reported on the console and in the listing. The assumption "the instruction after a
+ * call is reached by the callee's return, which leaves DR = the return address" holds for
+ * every callee that ends with the return macros; use -nodr for code that does not.
  *
  * lint: "sti bit,reg" (and "ldi dob,N", which uses it) assembles to sto/stoc, which
  * store RR or ~RR and so mean "store this constant" only while RR=1; unlike "ldi mar"
@@ -102,9 +135,17 @@
  *     "Unhandled Exception: ..." on stderr and exits with status 1, as mono does;
  *   - text outside the ASCII range is handled as plain bytes (only rset strings and
  *     'c' literals are decoded as UTF-8), and the first line of the listing names this
- *     program ("; MC14500 assembler asm14500 v1.0 -- listing of ...") instead of v1.2.
+ *     program ("; MC14500 assembler asm14500 v1.1 -- listing of ...") instead of v1.2; the
+ *     dr optimisation and its report exist only here (-nodr gives the C# bytes).
  *
  * VERSION HISTORY
+ *   v1.1 (Dec 2026) -- partial dr loads (-nodr switch); "Optimisation dr" report line and
+ *           per-site notes; listing options line gains dr=; the layout iteration damps
+ *           sites whose decisions keep changing. callhi also for the private return slots:
+ *           "calls X,H,L" becomes the new macro "callslo X,H,L" (macros.txt) when RAM[H]
+ *           provably holds the right high byte ("Optimisation callshi" report line).
+ *           With -nodr -nocallhi the bytes are those of v1.0.
+ *           Old version in archive/asm14500_v1.0.c.txt.
  *   v1.0 (Dec 2026) -- C port of Program.cs v1.2 (the C# assembler stays at v1.1 and is
  *           no longer maintained). .bin and .txt are byte-identical to Program.cs v1.2
  *           for every option set; the .lst is identical up to the new Symbols section
@@ -117,7 +158,7 @@
 #include <ctype.h>
 #include <stdint.h>
 
-#define VERSION "v1.0"         /* this program, as shown in the listing header */
+#define VERSION "v1.1"         /* this program, as shown in the listing header */
 #define MAX_ROM     65535      /* largest ROM image the C# program could write */
 
 /* ------------------------------------------------------------------------- */
@@ -130,6 +171,7 @@ static int g_lint      = 1;
 static int g_optCallhi = 1;    /* callhi optimisation (needs g_optimise) */
 static int g_optRegs   = 1;    /* register optimiser (needs g_optimise) */
 static int g_optRtn    = 1;    /* register optimiser may clear mar with rtn */
+static int g_optDr     = 1;    /* register optimiser may load dr with fewer shifts (needs g_optRegs) */
 
 /* ------------------------------------------------------------------------- */
 /* Memory helpers: checked malloc, arenas, string buffers                     */
@@ -597,6 +639,8 @@ typedef struct {
     int addr_dep;      /* label, or equ defined as a label: its value follows the layout */
     int stmt;          /* label: index of the statement it precedes */
     int pcache;        /* label: 0 unknown, 1 = may write RAM[255], 2 = preserves it */
+    int sdone;         /* label: smask is valid */
+    uint64_t smask;    /* label: slot cells (bit per slot) the routine and everything it reaches may write */
 } Sym;
 
 static Sym *g_sym;
@@ -649,7 +693,7 @@ static int sym_add(const char *name, uint32_t value, int kind) {
         }
     }
     y.name = arena_str(&g_perm, name);
-    y.value = value; y.kind = kind; y.used = 0; y.addr_dep = 0; y.stmt = -1; y.pcache = 0;
+    y.value = value; y.kind = kind; y.used = 0; y.addr_dep = 0; y.stmt = -1; y.pcache = 0; y.sdone = 0; y.smask = 0;
     VEC_PUSH(g_sym, g_nsym, g_capsym, y);
     i = hash_n(name, strlen(name)) & (g_shsize - 1u);
     while (g_shash[i] >= 0) i = (i + 1u) & (g_shsize - 1u);
@@ -1385,8 +1429,8 @@ static const char **g_optNote;         /* by source line: optimisation note */
 static int g_nsrc;                     /* number of source lines */
 static const char **g_report;          /* console / listing report lines */
 static int g_nreport, g_capreport;
-static int g_callhiSites;
-static uint32_t g_callhiSaved;
+static int g_callhiSites, g_callshiSites;
+static uint32_t g_callhiSaved, g_callshiSaved;
 
 /*
  * report_add -- remember a report line for the listing header.
@@ -1441,11 +1485,12 @@ static void add_instruction(const char *line, int lineNum, uint32_t *ptr) {
 }
 
 /*
- * is_call_name / is_terminator / is_cond_jump -- classify a statement name: any call form; an unconditional
- *   jump or return; a conditional jump macro.
+ * is_call_name / is_slot_call / is_terminator / is_cond_jump -- classify a statement name: any call form; a
+ *   private-slot call (calls, callslo); an unconditional jump or return; a conditional jump macro.
  *   In: statement name.  Out: 1 if it is in the class.  Clobbers: nothing.
  */
-static int is_call_name(const char *n) { return !strcmp(n, "call") || !strcmp(n, "calllo") || !strcmp(n, "calls") || !strcmp(n, "callb"); }
+static int is_call_name(const char *n) { return !strcmp(n, "call") || !strcmp(n, "calllo") || !strcmp(n, "calls") || !strcmp(n, "callslo") || !strcmp(n, "callb"); }
+static int is_slot_call(const char *n) { return !strcmp(n, "calls") || !strcmp(n, "callslo"); }
 static int is_terminator(const char *n) { return !strcmp(n, "jmp") || !strcmp(n, "jmpr") || !strcmp(n, "return") || !strcmp(n, "returnb"); }
 static int is_cond_jump(const char *n) { return !strcmp(n, "jz") || !strcmp(n, "jnz") || !strcmp(n, "jc") || !strcmp(n, "jnc"); }
 
@@ -1531,13 +1576,143 @@ static int preserves255(const char *label) {
     return ok;
 }
 
+/* ---- slot cells (calls / callslo) ---------------------------------------- */
+
+#define MAX_SLOTS 64
+static int g_nslots;                   /* distinct high-byte cells named by calls statements (at most MAX_SLOTS) */
+static uint32_t g_slotVal[MAX_SLOTS];  /* the cell number of each slot */
+static int *g_slotOf;                  /* by statement: slot of a calls/callslo statement, -1 if none */
+static uint64_t *g_slotTouch;          /* by statement: slots whose cell the statement names (not calls, callslo, return) */
+
 /*
- * set_call_form -- rewrite statement i between "call X" (lo = 0) and "calllo X" (lo = 1) and update its length.
+ * slot_mask_all -- the set of every slot.  In: none.  Out: bit mask.  Clobbers: nothing.
+ */
+static uint64_t slot_mask_all(void) { return g_nslots >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << g_nslots) - 1u); }
+
+/*
+ * slot_setup -- find the slots: every "calls name,H,L" / "callslo name,H,L" whose H is a number or an equ that
+ *   does not name an address gets the slot of that value. For every other statement (except return and returnb,
+ *   which only read the cells) note which slot cells it names: such a statement may write the cell.
+ *   In: none (g_lines).  Out: g_nslots, g_slotVal, g_slotOf and g_slotTouch (allocated here, freed by slot_free).
+ *   Clobbers: used flags of symbols (read only).
+ */
+static void slot_setup(void) {
+    int n = g_nlines, i, j, s;
+    g_nslots = 0;
+    g_slotOf = (int *)xcalloc((size_t)n + 1, sizeof(int));
+    g_slotTouch = (uint64_t *)xcalloc((size_t)n + 1, sizeof(uint64_t));
+    for (i = 0; i < n; i++) {
+        const CodeLine *cl = &g_lines[i];
+        uint32_t v;
+        int k;
+        g_slotOf[i] = -1;
+        if (!is_slot_call(cl->name) || cl->nargs != 3) continue;
+        k = sym_find(cl->args[1], strlen(cl->args[1]));
+        if ((k >= 0 && g_sym[k].addr_dep) || is_reserved(cl->args[1]) || !parse_instr_arg(cl->args[1], strlen(cl->args[1]), &v)) continue;
+        for (s = 0; s < g_nslots; s++) if (g_slotVal[s] == v) break;
+        if (s == g_nslots) {
+            if (g_nslots >= MAX_SLOTS) continue;
+            g_slotVal[g_nslots++] = v;
+        }
+        g_slotOf[i] = s;
+    }
+    for (i = 0; i < n; i++) {
+        const CodeLine *cl = &g_lines[i];
+        if (is_slot_call(cl->name) || !strcmp(cl->name, "return") || !strcmp(cl->name, "returnb")) continue;
+        for (j = 0; j < cl->nargs; j++) {
+            uint32_t v;
+            int k = sym_find(cl->args[j], strlen(cl->args[j]));
+            if ((k >= 0 && g_sym[k].addr_dep) || is_reserved(cl->args[j])) continue;
+            if (!parse_instr_arg(cl->args[j], strlen(cl->args[j]), &v)) continue;
+            for (s = 0; s < g_nslots; s++) if (g_slotVal[s] == v) g_slotTouch[i] |= (uint64_t)1 << s;
+        }
+    }
+    /* a calls whose cell is not a plain number (or past the 64th slot) may be writing any cell: it touches every slot */
+    for (i = 0; i < n; i++) if (is_slot_call(g_lines[i].name) && g_slotOf[i] < 0) g_slotTouch[i] = slot_mask_all();
+}
+
+/*
+ * slot_free -- release the tables of slot_setup.  In: none.  Out: none.  Clobbers: g_slotOf, g_slotTouch.
+ */
+static void slot_free(void) {
+    free(g_slotOf); free(g_slotTouch);
+    g_slotOf = NULL; g_slotTouch = NULL; g_nslots = 0;
+}
+
+/*
+ * slot_reach -- the slot cells that the routine starting at <label> may write: walk every path from the label
+ *   (fall through, conditional jumps both ways, jmp/jmpr to a label, a bare jmp to the label loaded by the last
+ *   "ldi dr,label", and into the target of every call form, then on to the statement after it) and collect, for
+ *   each statement met, the slots of a calls/callslo and the slots it names. A return ends a path. Anything the
+ *   walk cannot follow (a computed jump, an unknown label) counts as "may write every slot". The result depends
+ *   only on the program text, not on the layout, and is cached per label.
+ *   In: label name.  Out: bit mask of slots.  Clobbers: g_seen, g_stamp, the cache in g_sym.
+ */
+static uint64_t slot_reach(const char *label) {
+    uint64_t all = slot_mask_all(), mask = 0;
+    int k = sym_find(label, strlen(label));
+    int *work = NULL, nwork = 0, capwork = 0;
+    if (g_nslots == 0) return 0;
+    if (k < 0 || g_sym[k].kind != SYM_LABEL) return all;
+    if (g_sym[k].sdone) return g_sym[k].smask;
+    g_stamp++;
+    VEC_PUSH(work, nwork, capwork, g_sym[k].stmt);
+    while (mask != all && nwork > 0) {
+        int i = work[--nwork];
+        const char *curDr = NULL;
+        while (mask != all && i < g_nlines && g_seen[i] != g_stamp) {
+            const CodeLine *cl = &g_lines[i];
+            const char *name = cl->name;
+            const char *target = NULL;
+            int stop = 0, follow = 0, tk;
+            g_seen[i] = g_stamp;
+            mask |= g_slotTouch[i];
+            if (is_slot_call(name)) {
+                if (g_slotOf[i] < 0) { mask = all; break; }
+                mask |= (uint64_t)1 << g_slotOf[i];
+            }
+            if (is_call_name(name)) {
+                if (cl->nargs < 1) { mask = all; break; }
+                target = cl->args[0]; follow = 1;
+            } else if (!strcmp(name, "enter")) {
+                target = "push_ret"; follow = 1;
+            } else if (!strcmp(name, "leave")) {
+                target = "leave_ret"; follow = 1; stop = 1;
+            } else if (!strcmp(name, "return") || !strcmp(name, "returnb")) {
+                stop = 1;
+            } else if (is_cond_jump(name) || is_terminator(name)) {
+                target = cl->nargs == 1 ? cl->args[0] : (cl->nargs == 0 ? curDr : NULL);
+                if (!target) { mask = all; break; }
+                follow = 1;
+                if (is_terminator(name)) stop = 1;
+            } else if (!strcmp(name, "ldi") && cl->nargs == 2 && !strcmp(cl->args[0], "dr")) {
+                curDr = cl->args[1];
+            }
+            if (follow) {
+                tk = sym_find(target, strlen(target));
+                if (tk < 0 || g_sym[tk].kind != SYM_LABEL) { mask = all; break; }
+                VEC_PUSH(work, nwork, capwork, g_sym[tk].stmt);
+                if (!strcmp(name, "jmp") || !strcmp(name, "jmpr") || is_cond_jump(name)) curDr = target;
+            }
+            if (stop) break;
+            i++;
+        }
+    }
+    free(work);
+    g_sym[k].smask = mask;
+    g_sym[k].sdone = 1;
+    return mask;
+}
+
+/*
+ * set_call_form -- rewrite statement i between the full form and the form without the high-byte store:
+ *   "call X" / "calllo X" (lo = 1), "calls X,H,L" / "callslo X,H,L" (lo = 1). Updates its length.
  *   In: statement index, form.  Out: none.  Clobbers: g_lines[i], g_lens[i], g_perm.
  */
 static void set_call_form(int i, int lo) {
     CodeLine *cl = &g_lines[i];
-    const char *want = lo ? "calllo" : "call";
+    int slotForm = is_slot_call(cl->name);
+    const char *want = slotForm ? (lo ? "callslo" : "calls") : (lo ? "calllo" : "call");
     SBuf sb;
     int j;
     if (!strcmp(cl->name, want)) return;
@@ -1555,35 +1730,79 @@ static const char **g_warns;           /* callhi warnings of the current layout 
 static int g_nwarns, g_capwarns;
 
 /*
+ * warn_manual -- add a callhi warning for a hand-written calllo / callslo whose high byte cannot be proven.
+ *   In: statement, what the form is called, the cell ("RAM[255]" or "RAM[H]" text), the high byte expected.
+ *   Out: none.  Clobbers: g_warns, g_iter.
+ */
+static void warn_manual(const CodeLine *cl, const char *form, const char *cell, int hiNext) {
+    SBuf sb;
+    const char *w;
+    memset(&sb, 0, sizeof sb);
+    sb_puts(&sb, "Warning on line "); sb_puti(&sb, cl->lineNum);
+    sb_puts(&sb, ": "); sb_puts(&sb, form); sb_puts(&sb, ", but "); sb_puts(&sb, cell);
+    sb_puts(&sb, " is not known to hold $"); sb_putx(&sb, (uint32_t)hiNext, 2);
+    sb_puts(&sb, " here (assembled as written).");
+    w = arena_str(&g_iter, sb_cstr(&sb));
+    free(sb.s);
+    VEC_PUSH(g_warns, g_nwarns, g_capwarns, w);
+}
+
+/*
  * scan_calls -- one forward scan over the statements in the current layout. Tracks which high byte RAM[255] is
- *   known to hold (-1 = unknown). A call whose return address has that high byte needs no high-byte store.
- *   Manual calllo statements are trusted; one whose high byte cannot be proven adds a warning.
+ *   known to hold (-1 = unknown), and for every slot which high byte its cell RAM[H] is known to hold. A call
+ *   whose return address has that high byte needs no high-byte store; neither does a calls whose slot cell
+ *   already holds it. A call form can change a slot cell only through the routine it enters (slot_reach), and a
+ *   statement that names the cell may write it. Manual calllo / callslo statements are trusted; one whose high
+ *   byte cannot be proven adds a warning.
  *   In: forbid and manual flags by statement, setBy output (line of the call that set the byte).
- *   Out: per statement, whether it should be assembled as calllo (allocated in g_iter).
+ *   Out: per statement, whether it should be assembled as calllo / callslo (allocated in g_iter).
  *   Clobbers: g_warns, setBy[].
  */
 static unsigned char *scan_calls(const unsigned char *forbid, const unsigned char *manual, int *setBy) {
-    int n = g_nlines, i, known = -1, by = 0;
+    int n = g_nlines, i, s, known = -1, by = 0;
+    int kn[MAX_SLOTS], kby[MAX_SLOTS];
     unsigned char *want = (unsigned char *)arena_alloc(&g_iter, (size_t)n + 1);
     memset(want, 0, (size_t)n + 1);
+    for (s = 0; s < MAX_SLOTS; s++) { kn[s] = -1; kby[s] = 0; }
     for (i = 0; i < n; i++) {
         const CodeLine *cl = &g_lines[i];
         const char *name = cl->name;
-        if (g_labelflag[i] || g_rsetflag[i]) known = -1;
-        if (!strcmp(name, "call") || !strcmp(name, "calllo")) {
+        uint64_t reach = 0, touch = g_slotTouch[i];
+        if (g_labelflag[i] || g_rsetflag[i]) {
+            known = -1;
+            for (s = 0; s < g_nslots; s++) kn[s] = -1;
+        }
+        if (is_slot_call(name)) {
+            int hiNext = (cl->nextAddress >> 8) & 0x7F;
+            int sl = g_slotOf[i];
+            if (sl >= 0) {
+                if (manual[i]) {
+                    want[i] = 1;
+                    if (kn[sl] != hiNext) {
+                        char cell[48];
+                        snprintf(cell, sizeof cell, "RAM[%u]", (unsigned)g_slotVal[sl]);
+                        warn_manual(cl, "callslo", cell, hiNext);
+                        kn[sl] = -1;
+                    }
+                } else if (kn[sl] == hiNext && !forbid[i]) {
+                    want[i] = 1;
+                    setBy[i] = kby[sl];
+                } else {
+                    kn[sl] = hiNext;
+                    kby[sl] = cl->lineNum;
+                }
+            } else if (manual[i]) {
+                char cell[] = "its slot cell";
+                warn_manual(cl, "callslo", cell, hiNext);
+            }
+            reach = cl->nargs >= 1 ? slot_reach(cl->args[0]) : slot_mask_all();
+            if (cl->nargs < 1 || !preserves255(cl->args[0]) || mentions255(cl->args, cl->nargs)) known = -1;
+        } else if (!strcmp(name, "call") || !strcmp(name, "calllo")) {
             int hiNext = (cl->nextAddress >> 8) & 0x7F;
             if (manual[i]) {
                 want[i] = 1;
                 if (known != hiNext) {
-                    SBuf sb;
-                    const char *w;
-                    memset(&sb, 0, sizeof sb);
-                    sb_puts(&sb, "Warning on line "); sb_puti(&sb, cl->lineNum);
-                    sb_puts(&sb, ": calllo, but RAM[255] is not known to hold $"); sb_putx(&sb, (uint32_t)hiNext, 2);
-                    sb_puts(&sb, " here (assembled as written).");
-                    w = arena_str(&g_iter, sb_cstr(&sb));
-                    free(sb.s);
-                    VEC_PUSH(g_warns, g_nwarns, g_capwarns, w);
+                    warn_manual(cl, "calllo", "RAM[255]", hiNext);
                     known = -1;
                 }
             } else if (known == hiNext && !forbid[i]) {
@@ -1594,13 +1813,17 @@ static unsigned char *scan_calls(const unsigned char *forbid, const unsigned cha
                 by = cl->lineNum;
             }
             if (cl->nargs != 1 || !preserves255(cl->args[0])) known = -1;
-        } else if (!strcmp(name, "calls") || !strcmp(name, "callb")) {
+            reach = cl->nargs >= 1 ? slot_reach(cl->args[0]) : slot_mask_all();
+        } else if (!strcmp(name, "callb")) {
             if (cl->nargs < 1 || !preserves255(cl->args[0]) || mentions255(cl->args, cl->nargs)) known = -1;
+            reach = cl->nargs >= 1 ? slot_reach(cl->args[0]) : slot_mask_all();
         } else if (!strcmp(name, "enter") || !strcmp(name, "leave") || is_terminator(name)) {
             known = -1;
+            reach = slot_mask_all();
         } else if (!is_cond_jump(name) && mentions255(cl->args, cl->nargs)) {
             known = -1;
         }
+        for (s = 0; s < g_nslots; s++) if (((reach | touch) >> s) & 1u) kn[s] = -1;   /* what the callee / statement may write */
     }
     return want;
 }
@@ -1766,10 +1989,14 @@ static int expand_all(NatList *out) {
 /* Register optimiser ("regs")                                                */
 /* ------------------------------------------------------------------------- */
 
-typedef struct { int n, cap; const char **v; int saved; } RegLine;
+typedef struct { const char *t; int dr; } RegNote;   /* dr = 1: a note of the dr optimisation */
+typedef struct { int n, cap; RegNote *v; int saved; int dsaved; } RegLine;
 
 static RegLine *g_reg;                 /* by source line: what was removed there */
 static int rLd0, rBLd0, rPart, rBPart, rRtn, rBRtn, rDead, rBDead;
+static int rDrPart, rBDrPart, rDrZero, rBDrZero, rDrDead, rBDrDead;   /* dr optimisation counters */
+static unsigned char *g_drForbid;      /* by statement: a dr load that is always assembled in full (damping) */
+static unsigned char *g_drEver;        /* by statement: a dr load that was shortened in some round */
 
 /*
  * is_rr_op -- does the mnemonic change RR (load or logic operation)?
@@ -1786,7 +2013,7 @@ static int is_rr_op(const char *mn) {
  */
 static void regnotes_clear(void) {
     int i;
-    for (i = 0; i < g_nsrc + 2; i++) { g_reg[i].n = 0; g_reg[i].saved = 0; }
+    for (i = 0; i < g_nsrc + 2; i++) { g_reg[i].n = 0; g_reg[i].saved = 0; g_reg[i].dsaved = 0; }
 }
 
 /*
@@ -1795,23 +2022,87 @@ static void regnotes_clear(void) {
  */
 static void reg_note(int lineNum, const char *text, int saved) {
     RegLine *r = &g_reg[lineNum];
-    const char *c = arena_str(&g_iter, text);
+    RegNote c;
+    c.t = arena_str(&g_iter, text); c.dr = 0;
     VEC_PUSH(r->v, r->n, r->cap, c);
     r->saved += saved;
 }
 
 /*
- * peephole -- the register optimiser: one forward sweep over the native instructions that tracks what RR and
- *   mar hold and removes work that changes nothing (see the header comment). Decisions depend only on
- *   constants, never on addresses.
- *   In: native list (its mn/arg fields are filled in here), result list, opaque flags by statement.
- *   Out: the optimised list in res.  Clobbers: nat[].arg, res, g_reg, the r* counters.
+ * dr_note -- record what the dr optimisation removed on a source line (shown as "dr:" in the listing).
+ *   In: source line, text, bytes saved.  Out: none.  Clobbers: g_reg.
  */
-static void peephole(NatList *nat, NatList *res, const unsigned char *opaque) {
+static void dr_note(int lineNum, const char *text, int saved) {
+    RegLine *r = &g_reg[lineNum];
+    RegNote c;
+    c.t = arena_str(&g_iter, text); c.dr = 1;
+    VEC_PUSH(r->v, r->n, r->cap, c);
+    r->dsaved += saved;
+}
+
+/*
+ * stmt_addr -- address of the first byte of a statement.
+ *   In: statement index.  Out: the address.  Clobbers: nothing.
+ */
+static int stmt_addr(int s) { return s <= 0 ? 0 : g_lines[s - 1].nextAddress; }
+
+/* What a sweep knows about addresses when it decides a dr load (see dr_true). */
+typedef struct {
+    const int *A;          /* assumed start address of every statement (g_nlines + 1 entries): what the baked bits mean */
+    const int *P;          /* start position of every statement in the previous sweep */
+    const int *kprev;      /* shifts per dr load in the previous sweep (by statement; 15 = full) */
+    int *RS;               /* start position of every statement in this sweep, -1 = not reached yet */
+    int ns;                /* number of statements */
+    int cur;               /* statement being processed */
+} DrCtx;
+
+static unsigned char *g_drBad;         /* by statement: a shortened dr load that is not valid for the baked addresses */
+static int g_drBadCount;
+static int *g_drK;                     /* by statement: shifts chosen for its dr load in the last sweep (15 = full) */
+static int *g_drKlast;                 /* by statement: the choices of the last round (what the layout was built with) */
+
+/*
+ * dr_true -- predict where an address will be once this sweep's savings are in. An address that is the start
+ *   of a statement already reached is exact (the number of bytes emitted before it); a later one is its
+ *   position in the previous sweep moved by the difference seen so far and by this load's own change.
+ *   A value that is not a statement start (a plain constant) is returned unchanged.
+ *   In: context, value, change of this load's own length (new shifts - shifts in the previous sweep), and
+ *   where to store how far the prediction can be trusted: 1 exact, 0 a prediction that later savings can still
+ *   move (then *dist is how many bytes lie between the load and the address).
+ *   Out: the predicted address.  Clobbers: *exact, *dist.
+ */
+static int dr_true(const DrCtx *x, int v, int kdiff, int *exact, int *dist) {
+    int lo = 0, hi = x->ns + 1, t, u;
+    *exact = 1; *dist = 0;
+    if (v < 0) return v;
+    while (lo < hi) { int mid = (lo + hi) / 2; if (x->A[mid] < v) lo = mid + 1; else hi = mid; }
+    t = lo;
+    if (t > x->ns || x->A[t] != v) return v;
+    if (t <= x->cur) {
+        for (u = t; u <= x->cur; u++) if (x->RS[u] >= 0) return x->RS[u];
+    }
+    *exact = 0; *dist = x->A[t] - x->A[x->cur];
+    return x->P[t] + (x->RS[x->cur] - x->P[x->cur]) + kdiff;
+}
+
+/*
+ * peephole_sweep -- one forward sweep of the register optimiser: one forward sweep over the native instructions that tracks what RR,
+ *   mar and dr hold and removes work that changes nothing (see the header comment). The ld 0 and mar
+ *   decisions depend only on constants; the dr decisions depend on addresses (settle damps them).
+ *   In: native list (its mn/arg fields are filled in here), result list, opaque flags by statement, address context.
+ *   Out: the optimised list in res, x->RS filled in, g_drK and g_drBad set.  Clobbers: nat[].arg, res, g_reg, the r* counters.
+ */
+static void peephole_sweep(NatList *nat, NatList *res, const unsigned char *opaque, DrCtx *x) {
     int n = nat->n, k, p, rr = -1, mar = -1, prot = 0, lastStmt = -1;
+    int dr = 0, afterJmp = 0, jmpNow;       /* dr: 0 after reset; afterJmp: the previous native was an unconditional jmp */
+    const char *drWhy = "after reset";
     regnotes_clear();
     rLd0 = rBLd0 = rPart = rBPart = rRtn = rBRtn = rDead = rBDead = 0;
+    rDrPart = rBDrPart = rDrZero = rBDrZero = rDrDead = rBDrDead = 0;
     res->n = 0;
+    for (k = 0; k <= x->ns; k++) { x->RS[k] = -1; g_drK[k] = 15; g_drBad[k] = 0; }
+    g_drBadCount = 0;
+    x->cur = 0;
     for (k = 0; k < n; k++) {
         NatLine *c = &nat->v[k];
         c->arg = -1;
@@ -1825,9 +2116,19 @@ static void peephole(NatList *nat, NatList *res, const unsigned char *opaque) {
         NatLine *c = &nat->v[p];
         const char *mn;
         int cur;
+        jmpNow = afterJmp; afterJmp = 0;
         if (c->stmt != lastStmt) {
+            int u;
+            for (u = lastStmt + 1; u <= c->stmt; u++) x->RS[u] = res->n;
+            x->cur = c->stmt;
             lastStmt = c->stmt;
-            if (opaque[c->stmt] || g_labelflag[c->stmt]) { rr = -1; mar = -1; }
+            if (opaque[c->stmt] || g_labelflag[c->stmt]) { rr = -1; mar = -1; dr = -1; }
+            if (jmpNow && !opaque[c->stmt]) {
+                /* every way into this statement is a taken jmp (the one before it, a jump to its label, a return
+                   to it): the program counter was loaded from dr, so dr is this statement's own address */
+                dr = stmt_addr(c->stmt) & 0x7FFF;
+                drWhy = g_labelflag[c->stmt] ? "entered by a jmp" : "after a call returns";
+            }
         }
         cur = prot;
         prot = 0;
@@ -1838,13 +2139,13 @@ static void peephole(NatList *nat, NatList *res, const unsigned char *opaque) {
             VEC_PUSH(res->v, res->n, res->cap, *c); p++;
             if (cur == 1) {
                 if (is_rr_op(mn)) rr = -1;
-                else if ((!strcmp(mn, "sto") || !strcmp(mn, "stoc")) && c->arg != 1 && c->arg != -1) { }
-                else if (!strcmp(mn, "sto") || !strcmp(mn, "stoc")) mar = -1;
+                else if ((!strcmp(mn, "sto") || !strcmp(mn, "stoc")) && c->arg != 1 && c->arg != -1) { if (c->arg == 0 || c->arg == -2) dr = -1; }
+                else if (!strcmp(mn, "sto") || !strcmp(mn, "stoc")) { mar = -1; dr = -1; }
                 else if (!strcmp(mn, "rtn")) mar = -1;
                 else if (!strcmp(mn, "skz")) { rr = -1; mar = -1; prot = 1; }
                 else if (!strcmp(mn, "jmp") || !strcmp(mn, "nopo") || !strcmp(mn, "nopf")) { }   /* a conditional jump: the fall-through keeps the state */
                 else if ((!strcmp(mn, "ien") || !strcmp(mn, "oen")) && c->arg == 0) { }
-                else { rr = -1; mar = -1; }
+                else { rr = -1; mar = -1; dr = -1; }
             }
             continue;
         }
@@ -1870,7 +2171,89 @@ static void peephole(NatList *nat, NatList *res, const unsigned char *opaque) {
         if (!strcmp(mn, "sto") || !strcmp(mn, "stoc")) {
             int q, len, skip, X, bestK, rtnK, useRtn, keep, saved, j;
             int *bits;
-            if (c->arg < 0) { mar = -1; VEC_PUSH(res->v, res->n, res->cap, *c); p++; continue; }
+            if (c->arg < 0) { mar = -1; dr = -1; VEC_PUSH(res->v, res->n, res->cap, *c); p++; continue; }
+            if (c->arg == 0) {
+                /* a run of stores to dr (I/O address 0): follow it, and shorten a full 15-bit load */
+                int dq = p, dlen, dskip, dkeep = 15, dsaved, dj, dx = 0, dv, site;
+                int *dbits;
+                while (dq < n) {
+                    const NatLine *d = &nat->v[dq];
+                    if (opaque[d->stmt]) break;
+                    if (dq > p && d->stmt != nat->v[dq - 1].stmt) break;
+                    if (!((!strcmp(d->mn, "sto") || !strcmp(d->mn, "stoc")) && d->arg == 0)) break;
+                    dq++;
+                }
+                dlen = dq - p;
+                if (rr < 0) {
+                    for (k = p; k < dq; k++) VEC_PUSH(res->v, res->n, res->cap, nat->v[k]);
+                    dr = -1; p = dq; continue;
+                }
+                dbits = (int *)xmalloc((size_t)dlen * sizeof(int));
+                for (k = 0; k < dlen; k++) dbits[k] = !strcmp(nat->v[p + k].mn, "sto") ? rr : 1 - rr;
+                if (dlen < 15) {
+                    /* a short hand-written load: just follow it */
+                    if (dr >= 0) {
+                        dv = dr;
+                        for (k = 0; k < dlen; k++) dv = ((dv << 1) | dbits[k]) & 0x7FFF;
+                        dr = dv; drWhy = "an earlier dr load";
+                    } else dr = -1;
+                    for (k = p; k < dq; k++) VEC_PUSH(res->v, res->n, res->cap, nat->v[k]);
+                    free(dbits);
+                    p = dq; continue;
+                }
+                dskip = dlen - 15;         /* shifts at the start that the last fifteen overwrite */
+                for (dj = 0; dj < 15; dj++) dx |= dbits[dskip + dj] << (14 - dj);
+                free(dbits);
+                site = nat->v[dq - 1].stmt;
+                if (g_optDr && !g_drForbid[site] && dr >= 0) {
+                    int kp = x->kprev[site];
+                    for (k = 0; k < 15; k++) {
+                        int oE, oD, xE, xD, oT, xT, mask = (1 << (15 - k)) - 1, margin;
+                        if (k == 0 && dr == dx) { dkeep = 0; break; }        /* the same address: valid wherever it lands */
+                        oT = dr_true(x, dr, k - kp, &oE, &oD);
+                        xT = dr_true(x, dx, k - kp, &xE, &xD);
+                        if (!oE) continue;               /* the low bits of an address that later savings still move: no decision */
+                        if (!xE) {                       /* the high bits of one that they move a little: only when far from a boundary */
+                            margin = xD / 4 + 4;
+                            if (((xT - margin) & 0x7FFF) >> k != ((xT + margin) & 0x7FFF) >> k) continue;
+                        }
+                        if (((oT & 0x7FFF) & mask) == ((xT & 0x7FFF) >> k)) { dkeep = k; break; }
+                    }
+                    if (dkeep < 15 && (dr & ((1 << (15 - dkeep)) - 1)) != (dx >> dkeep)) { g_drBad[site] = 1; g_drBadCount++; }
+                }
+                g_drK[site] = dkeep;
+                for (k = dq - dkeep; k < dq; k++) VEC_PUSH(res->v, res->n, res->cap, nat->v[k]);
+                dsaved = dlen - dkeep;
+                {
+                    SBuf sb;
+                    int ln = nat->v[dq - 1].lineNum;
+                    memset(&sb, 0, sizeof sb);
+                    if (dkeep < 15) {
+                        sb_puts(&sb, "dr load $"); sb_putx(&sb, (uint32_t)dx, 4);
+                        if (dkeep == 0) {
+                            sb_puts(&sb, " removed: dr already holds it (");
+                            rDrZero++; rBDrZero += dsaved;
+                        } else {
+                            sb_puts(&sb, ": dr holds $"); sb_putx(&sb, (uint32_t)dr, 4); sb_puts(&sb, " (");
+                            rDrPart++; rBDrPart += dsaved;
+                        }
+                        sb_puts(&sb, drWhy); sb_puts(&sb, ")");
+                        if (dkeep) { sb_puts(&sb, ", "); sb_puti(&sb, dkeep); sb_puts(&sb, " shift(s) instead of "); sb_puti(&sb, dlen); }
+                        sb_puts(&sb, " (saves "); sb_puti(&sb, dsaved); sb_putc(&sb, ')');
+                        dr_note(ln, sb_cstr(&sb), dsaved);
+                        g_drEver[nat->v[dq - 1].stmt] = 1;
+                    } else if (dskip > 0) {
+                        rDrDead++; rBDrDead += dskip;
+                        sb_puts(&sb, "dr load $"); sb_putx(&sb, (uint32_t)dx, 4);
+                        sb_puts(&sb, ": "); sb_puti(&sb, dskip);
+                        sb_puts(&sb, " shift(s) overwritten by the next fifteen removed (saves "); sb_puti(&sb, dskip); sb_putc(&sb, ')');
+                        dr_note(ln, sb_cstr(&sb), dskip);
+                    }
+                    free(sb.s);
+                }
+                dr = dx; drWhy = "an earlier dr load";
+                p = dq; continue;
+            }
             if (c->arg != 1) { VEC_PUSH(res->v, res->n, res->cap, *c); p++; continue; }
             q = p;
             while (q < n) {
@@ -1955,12 +2338,47 @@ static void peephole(NatList *nat, NatList *res, const unsigned char *opaque) {
             p = q; continue;
         }
         if (!strcmp(mn, "skz")) { VEC_PUSH(res->v, res->n, res->cap, *c); p++; if (rr != 1) prot = rr == 0 ? 2 : 1; continue; }
-        if (!strcmp(mn, "jmp")) { VEC_PUSH(res->v, res->n, res->cap, *c); p++; rr = -1; mar = -1; continue; }
+        if (!strcmp(mn, "jmp")) { VEC_PUSH(res->v, res->n, res->cap, *c); p++; rr = -1; mar = -1; dr = -1; afterJmp = 1; continue; }
         if (!strcmp(mn, "rtn")) { VEC_PUSH(res->v, res->n, res->cap, *c); p++; rr = -1; mar = -1; prot = 1; continue; }
         if (!strcmp(mn, "nopo") || !strcmp(mn, "nopf")) { VEC_PUSH(res->v, res->n, res->cap, *c); p++; continue; }
         if ((!strcmp(mn, "ien") || !strcmp(mn, "oen")) && c->arg == 0) { VEC_PUSH(res->v, res->n, res->cap, *c); p++; continue; }
-        VEC_PUSH(res->v, res->n, res->cap, *c); p++; rr = -1; mar = -1;   /* ien/oen from another port, an unknown mnemonic: forget everything */
+        VEC_PUSH(res->v, res->n, res->cap, *c); p++; rr = -1; mar = -1; dr = -1;   /* ien/oen from another port, an unknown mnemonic: forget everything */
     }
+    x->RS[x->ns] = res->n;
+    for (k = x->ns - 1; k >= 0; k--) if (x->RS[k] < 0) x->RS[k] = x->RS[k + 1];   /* statements without natives take no room */
+}
+
+/*
+ * peephole -- the register optimiser. The sweeps over the same native list are repeated while the dr loads
+ *   chosen in one sweep change where later addresses are (each sweep predicts them from the one before), so
+ *   the choices agree with the layout they produce; without the dr optimisation it is a single sweep.
+ *   In: native list (its mn/arg fields are filled in here), result list, opaque flags by statement.
+ *   Out: the optimised list in res, g_drK, g_drBad.  Clobbers: nat[].arg, res, g_reg, the r* counters, g_drForbid.
+ */
+static void peephole(NatList *nat, NatList *res, const unsigned char *opaque) {
+    int ns = g_nlines, t, sweep, changed;
+    int *A = (int *)xmalloc((size_t)(ns + 2) * sizeof(int));
+    int *P = (int *)xmalloc((size_t)(ns + 2) * sizeof(int));
+    int *RS = (int *)xmalloc((size_t)(ns + 2) * sizeof(int));
+    int *kprev = (int *)xmalloc((size_t)(ns + 2) * sizeof(int));
+    DrCtx x;
+    for (t = 0; t <= ns; t++) { A[t] = stmt_addr(t); P[t] = A[t]; kprev[t] = g_drKlast[t]; }
+    x.A = A; x.P = P; x.kprev = kprev; x.RS = RS; x.ns = ns; x.cur = 0;
+    for (sweep = 0; sweep < 16; sweep++) {
+        peephole_sweep(nat, res, opaque, &x);
+        if (!g_optDr) break;
+        changed = 0;
+        for (t = 0; t < ns; t++) if (g_drK[t] != kprev[t]) changed = 1;
+        for (t = 0; t <= ns; t++) { P[t] = RS[t]; kprev[t] = g_drK[t]; }
+        if (!changed) break;
+        if (sweep == 15) {
+            /* the choices do not agree with themselves: assemble the loads that still change in full */
+            for (t = 0; t < ns; t++) if (g_drK[t] != 15 && g_drEver[t]) g_drForbid[t] = 1;
+            peephole_sweep(nat, res, opaque, &x);
+        }
+    }
+    for (t = 0; t <= ns; t++) g_drKlast[t] = g_drK[t];
+    free(A); free(P); free(RS); free(kprev);
 }
 
 /*
@@ -2053,10 +2471,24 @@ static void report_regs(void) {
     sb_puts(&sb, ").");
     report_add(sb_cstr(&sb));
     say(sb_cstr(&sb));
+    if (g_optDr) {
+        int dtotal = rBDrPart + rBDrZero + rBDrDead;
+        sb_clear(&sb);
+        sb_puts(&sb, "Optimisation dr: "); sb_puti(&sb, dtotal);
+        sb_puts(&sb, " bytes saved: "); sb_puti(&sb, rDrPart);
+        sb_puts(&sb, " dr loads shortened to the changed bits ("); sb_puti(&sb, rBDrPart);
+        sb_puts(&sb, "), "); sb_puti(&sb, rDrZero);
+        sb_puts(&sb, " dr loads removed because dr already held the address ("); sb_puti(&sb, rBDrZero);
+        sb_puts(&sb, "), "); sb_puti(&sb, rDrDead);
+        sb_puts(&sb, " overwritten dr shifts removed ("); sb_puti(&sb, rBDrDead);
+        sb_puts(&sb, ") (switch off with -nodr).");
+        report_add(sb_cstr(&sb));
+        say(sb_cstr(&sb));
+    }
     free(sb.s);
     if (g_verbose)
         for (i = 0; i < g_nsrc + 2; i++)
-            for (j = 0; j < g_reg[i].n; j++) printf("Optimisation regs line %d: %s\n", i, g_reg[i].v[j]);
+            for (j = 0; j < g_reg[i].n; j++) printf("Optimisation %s line %d: %s\n", g_reg[i].v[j].dr ? "dr" : "regs", i, g_reg[i].v[j].t);
 }
 
 /*
@@ -2078,7 +2510,7 @@ static void natlist_free(NatList *l) {
  *   Clobbers: statements (call forms), lengths, symbol values, g_iter, notes, reports, console.
  */
 static int settle(NatList *natives) {
-    int n = g_nlines, i, k, iter, nsites = 0, capsites = 0, settled = 0, autoSites;
+    int n = g_nlines, i, k, iter, nsites = 0, capsites = 0, settled = 0, autoSites, autoSlotSites;
     int callhiOn = g_optimise && g_optCallhi;
     int regsOn = g_optimise && g_optRegs;
     int *sites = NULL, *setBy, *plen = NULL, ok = 1;
@@ -2101,15 +2533,22 @@ static int settle(NatList *natives) {
     isSite = (unsigned char *)xcalloc((size_t)n + 1, 1);
     measured = (unsigned char *)xcalloc((size_t)n + 1, 1);
     opaque = (unsigned char *)xcalloc((size_t)n + 1, 1);
+    g_drForbid = (unsigned char *)xcalloc((size_t)n + 1, 1);
+    g_drEver = (unsigned char *)xcalloc((size_t)n + 1, 1);
+    g_drBad = (unsigned char *)xcalloc((size_t)n + 1, 1);
+    g_drK = (int *)xcalloc((size_t)n + 1, sizeof(int));
+    g_drKlast = (int *)xcalloc((size_t)n + 1, sizeof(int));
+    for (i = 0; i <= n; i++) g_drK[i] = g_drKlast[i] = 15;
     setBy = (int *)xcalloc((size_t)n + 1, sizeof(int));
+    slot_setup();
     for (i = 0; i < n; i++) {
         const char *name = g_lines[i].name;
-        if (callhiOn && !strcmp(name, "call")) { VEC_PUSH(sites, nsites, capsites, i); isSite[i] = 1; }
-        else if (callhiOn && !strcmp(name, "calllo")) { VEC_PUSH(sites, nsites, capsites, i); isSite[i] = 1; manual[i] = 1; elide[i] = 1; }
+        if (callhiOn && (!strcmp(name, "call") || (!strcmp(name, "calls") && g_slotOf[i] >= 0))) { VEC_PUSH(sites, nsites, capsites, i); isSite[i] = 1; }
+        else if (callhiOn && (!strcmp(name, "calllo") || !strcmp(name, "callslo"))) { VEC_PUSH(sites, nsites, capsites, i); isSite[i] = 1; manual[i] = 1; elide[i] = 1; }
         opaque[i] = g_kind[g_lines[i].lineNum] == KIND_RSET;
     }
-    for (i = 0; i < g_nsym; i++) g_sym[i].pcache = 0;
-    for (iter = 0; iter < 60 && !settled; iter++) {
+    for (i = 0; i < g_nsym; i++) { g_sym[i].pcache = 0; g_sym[i].sdone = 0; }
+    for (iter = 0; iter < 80 && !settled; iter++) {
         unsigned char *want;
         int *nl;
         arena_reset(&g_iter);
@@ -2125,6 +2564,8 @@ static int settle(NatList *natives) {
         else optp = &raw;
         nl = (int *)xcalloc((size_t)n + 1, sizeof(int));
         for (i = 0; i < optp->n; i++) nl[optp->v[i].stmt]++;
+        /* damping: a dr load whose length keeps changing from round to round is assembled in full from now on */
+        if (iter >= 8) for (i = 0; i < n; i++) if (g_drEver[i] && !g_drForbid[i] && (uint32_t)nl[i] != g_lens[i]) g_drForbid[i] = 1;
         settled = 1;
         for (k = 0; k < nsites; k++) {
             i = sites[k];
@@ -2134,6 +2575,11 @@ static int settle(NatList *natives) {
             }
         }
         for (i = 0; i < n && settled; i++) if ((uint32_t)nl[i] != g_lens[i]) settled = 0;
+        if (settled && regsOn && g_drBadCount > 0) {
+            /* a shortened dr load that is not valid for the addresses of the layout it was built with: assemble it in full */
+            for (i = 0; i < n; i++) if (g_drBad[i]) g_drForbid[i] = 1;
+            settled = 0;
+        }
         if (!settled) {
             free(plen);
             plen = nl;
@@ -2162,33 +2608,37 @@ static int settle(NatList *natives) {
     natlist_free(&opt);
     say("Pass 3");
     for (k = 0; k < g_nwarns; k++) { report_add(g_warns[k]); say(g_warns[k]); }
-    autoSites = 0;
+    autoSites = 0; autoSlotSites = 0;
     for (k = 0; k < nsites; k++) {
         const CodeLine *cl;
         uint32_t saved;
-        int hiNext, j;
+        int hiNext, j, isSlot;
         i = sites[k];
         if (manual[i]) continue;
-        autoSites++;
-        if (!elide[i]) continue;
         cl = &g_lines[i];
+        isSlot = is_slot_call(cl->name);
+        if (isSlot) autoSlotSites++; else autoSites++;
+        if (!elide[i]) continue;
         sb_clear(&sb);
-        sb_puts(&sb, "call ");
+        sb_puts(&sb, isSlot ? "calls " : "call ");
         for (j = 0; j < cl->nargs; j++) { if (j) sb_putc(&sb, ','); sb_puts(&sb, cl->args[j]); }
         saved = line_length(sb_cstr(&sb)) - line_length(cl->line);
         hiNext = (cl->nextAddress >> 8) & 0x7F;
         sb_clear(&sb);
         sb_puts(&sb, "Optimisation callhi line "); sb_puti(&sb, cl->lineNum);
-        sb_puts(&sb, ": call ");
+        sb_puts(&sb, isSlot ? ": calls " : ": call ");
         for (j = 0; j < cl->nargs; j++) { if (j) sb_putc(&sb, ','); sb_puts(&sb, cl->args[j]); }
-        sb_puts(&sb, " -> calllo: RAM[255] already holds $"); sb_putx(&sb, (uint32_t)hiNext, 2);
+        if (isSlot) {
+            sb_puts(&sb, " -> callslo: RAM["); sb_puti(&sb, g_slotVal[g_slotOf[i]]); sb_puts(&sb, "] already holds $");
+        } else sb_puts(&sb, " -> calllo: RAM[255] already holds $");
+        sb_putx(&sb, (uint32_t)hiNext, 2);
         sb_puts(&sb, " (stored by the call on line "); sb_puti(&sb, setBy[i]);
         sb_puts(&sb, "); "); sb_putu(&sb, saved); sb_puts(&sb, " bytes saved");
         g_optNote[cl->lineNum] = "callhi: high-byte store omitted";
         report_add(sb_cstr(&sb));
         say(sb_cstr(&sb));
-        g_callhiSites++;
-        g_callhiSaved += saved;
+        if (isSlot) { g_callshiSites++; g_callshiSaved += saved; }
+        else { g_callhiSites++; g_callhiSaved += saved; }
     }
     if (autoSites > 0) {
         sb_clear(&sb);
@@ -2199,12 +2649,24 @@ static int settle(NatList *natives) {
         report_add(sb_cstr(&sb));
         say(sb_cstr(&sb));
     }
+    if (autoSlotSites > 0) {
+        sb_clear(&sb);
+        sb_puts(&sb, "Optimisation callshi: "); sb_puti(&sb, g_callshiSites);
+        sb_puts(&sb, " of "); sb_puti(&sb, autoSlotSites);
+        sb_puts(&sb, " calls sites shortened, "); sb_putu(&sb, g_callshiSaved);
+        sb_puts(&sb, " bytes saved before the register optimiser (switch off with -noopt or -nocallhi).");
+        report_add(sb_cstr(&sb));
+        say(sb_cstr(&sb));
+    }
     if (regsOn) report_regs();
 done:
     natlist_free(&raw);
     natlist_free(&opt);
     free(sb.s);
     free(plen); free(sites); free(setBy); free(manual); free(elide); free(forbid); free(isSite); free(measured); free(opaque);
+    slot_free();
+    free(g_drForbid); free(g_drEver); free(g_drBad); free(g_drK); free(g_drKlast);
+    g_drForbid = g_drEver = g_drBad = NULL; g_drK = g_drKlast = NULL;
     return ok;
 }
 
@@ -2273,7 +2735,7 @@ static int write_listing(const char *path, const char *source, char **rawIn, int
     memset(&sb, 0, sizeof sb);
     fprintf(f, "; MC14500 assembler asm14500 %s -- listing of %s\n", VERSION, source);
     fprintf(f, "; options: verbose=%s, optimise=%s", g_verbose ? "on" : "off", g_optimise ? "on" : "off");
-    if (g_optimise) fprintf(f, " (callhi=%s, regs=%s, rtn=%s)", g_optCallhi ? "on" : "off", g_optRegs ? "on" : "off", g_optRtn ? "on" : "off");
+    if (g_optimise) fprintf(f, " (callhi=%s, regs=%s, rtn=%s, dr=%s)", g_optCallhi ? "on" : "off", g_optRegs ? "on" : "off", g_optRtn ? "on" : "off", g_optDr ? "on" : "off");
     fprintf(f, "\n");
     fprintf(f, "; ROM image: %u bytes", (unsigned)total);
     if (total > 0) fprintf(f, " ($0000-$%04X)", (unsigned)(total - 1));
@@ -2302,7 +2764,7 @@ static int write_listing(const char *path, const char *source, char **rawIn, int
     for (i = 0; i < ns; i++) first[i + 1] += first[i];
     s0 = 0;
     while (s0 < ns) {
-        int ln = g_lines[s0].lineNum, s1 = s0, r0, r1, rsaved;
+        int ln = g_lines[s0].lineNum, s1 = s0, r0, r1, rsaved, dsaved;
         uint32_t a0;
         int kind;
         const char *text;
@@ -2325,8 +2787,9 @@ static int write_listing(const char *path, const char *source, char **rawIn, int
         } else { text = ""; tl = 0; }
         note1 = g_optNote[ln];
         rsaved = g_reg[ln].saved;
+        dsaved = g_reg[ln].dsaved;
         (void)note2;
-        if (kind == KIND_NATIVE && r1 - r0 == 1 && rsaved == 0) {
+        if (kind == KIND_NATIVE && r1 - r0 == 1 && rsaved == 0 && dsaved == 0) {
             sb_clear(&sb);
             put_row(&sb, &rows[r0]);
             sb_pad(&sb, 30);
@@ -2339,10 +2802,11 @@ static int write_listing(const char *path, const char *source, char **rawIn, int
             fwrite(text, 1, tl, f);
             if (note1) fprintf(f, "   [%s]", note1);
             if (rsaved > 0) fprintf(f, "   [regs: -%d bytes]", rsaved);
+            if (dsaved > 0) fprintf(f, "   [dr: -%d bytes]", dsaved);
             fputc('\n', f);
             if (g_verbose) {
                 int k;
-                for (k = 0; k < g_reg[ln].n; k++) fprintf(f, ";           regs: %s\n", g_reg[ln].v[k]);
+                for (k = 0; k < g_reg[ln].n; k++) fprintf(f, ";           %s: %s\n", g_reg[ln].v[k].dr ? "dr" : "regs", g_reg[ln].v[k].t);
                 for (k = r0; k < r1; k++) {
                     sb_clear(&sb);
                     put_row(&sb, &rows[k]);
@@ -2695,10 +3159,11 @@ out:
 static void usage(void) {
     say("Usage: asm14500 [options] source.asm   (run in the folder that holds macros.txt)");
     say("  -verbose   the listing expands every macro into its native instructions and lists what the optimiser removed");
-    say("  -noopt     no assembler optimisation at all (default: callhi and regs are on)");
-    say("  -nocallhi  no callhi (a call skips the RAM[255] store when it already holds the right high byte)");
+    say("  -noopt     no assembler optimisation at all (default: callhi, regs and dr are on)");
+    say("  -nocallhi  no callhi (a call / calls skips the high-byte store when it already holds the right high byte)");
     say("  -noregs    no register optimiser (redundant ld 0, partial or rtn-assisted mar loads)");
     say("  -nortn     the register optimiser does not use rtn to clear mar");
+    say("  -nodr      no partial dr loads (dr is tracked; a load shifts in only the bits that change)");
     say("  -nolint    no warnings for sti / ldi dob that assume RR=1 without setting it");
     say("  Writes <source>.bin, .txt (hex bytes) and .lst (listing).");
 }
@@ -2728,6 +3193,7 @@ int main(int argc, char **argv) {
         else if (match_opt(a, "nocallhi")) g_optCallhi = 0;
         else if (match_opt(a, "noregs")) g_optRegs = 0;
         else if (match_opt(a, "nortn")) g_optRtn = 0;
+        else if (match_opt(a, "nodr")) g_optDr = 0;
         else if (match_opt(a, "nolint")) g_lint = 0;
         else if (!strcmp(a, "-help") || !strcmp(a, "-h") || !strcmp(a, "--help")) {
             usage();

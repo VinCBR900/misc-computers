@@ -1914,6 +1914,19 @@ calls $a,$b,$c
 	str
 	jmpr $a
 
+callslo $a,$b,$c
+	ldi mar,$c
+	sti [next].7,dob
+	sti [next].6,dob
+	sti [next].5,dob
+	sti [next].4,dob
+	sti [next].3,dob
+	sti [next].2,dob
+	sti [next].1,dob
+	sti [next].0,dob
+	str
+	jmpr $a
+
 returnb
 	return 253,252
 
