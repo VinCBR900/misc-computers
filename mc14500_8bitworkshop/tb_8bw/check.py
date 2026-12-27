@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 # ============================================================================
-# check.py -- v1.1
+# check.py -- v1.2
 #
 # End-to-end check of the 8bitworkshop top level in plain Verilator: types an
 # interpreter test set (ASM/interp/interp_test.py SET rx) through
@@ -21,6 +21,9 @@
 # HISTORY
 #   v1.0 -- first version.
 #   v1.1 -- project folder moved to the repo root (mc14500_8bitworkshop).
+#   v1.2 -- terminal model follows mc14500_top.v v0.7: a CR right after a character in
+#           column 31 is dropped (deferred wrap); main() only runs when executed, so
+#           check_wrap.py can import term_model. Old version in archive/check_v1.1.py.
 # ============================================================================
 import os, subprocess, sys, tempfile
 
@@ -32,7 +35,8 @@ TEST = os.path.join(MC, "ASM", "interp", "interp_test.py")
 # term_model(tx): returns the 30 visible rows after the bytes in tx went into
 # signetics_term (same state variables as the Verilog; the row clear that the
 # hardware does over 32 clocks is done at once because the terminal only
-# accepts the next byte when the clear has finished)
+# accepts the next byte when the clear has finished). The top level drops a CR that
+# follows a character drawn in column 31 (mc14500_top.v v0.7), modelled here too.
 def term_model(tx):
     dsh = [0] * 1024
     dofs, scroll = 28 * 32, 0
@@ -41,14 +45,18 @@ def term_model(tx):
         for _ in range(32):
             dsh[scroll] = 0
             scroll = (scroll + 1) & 1023
+    wrapped = False
     for b in tx:
         ti = b & 0x7f
         if ti == 13:
-            clear_row()
-            dofs = ((dofs + 32) & ~31) & 1023
+            if not wrapped:
+                clear_row()
+                dofs = ((dofs + 32) & ~31) & 1023
+            wrapped = False
         elif ti >= 32:
             dsh[dofs] = ti
-            if (dofs & 31) == 31:
+            wrapped = (dofs & 31) == 31
+            if wrapped:
                 clear_row()
             dofs = (dofs + 1) & 1023
     rows = []
@@ -91,4 +99,5 @@ def main():
                 print("  row %d: hardware %r model %r" % (i, a, b)); break
     return 0 if (ok_tx and ok_scr) else 1
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

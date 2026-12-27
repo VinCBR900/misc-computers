@@ -121,12 +121,13 @@ design.
 
 ## How it was checked
 
-- Native Verilator 5: all 27 regression programs pass
+- Native Verilator 5: all 29 regression programs pass
   (`MC14500/BASIC/tools/regress.sh`), and the typed test sets (`imm`, `prog`,
   `arith`, `paren`, `ask`) give the expected transmit bytes and the expected
   screen (`tb_8bw/check.py`); the showcase preload prints what the model
   predicts (`tb_8bw/check_show.py`); modifier-key codes mixed into the typing
-  are ignored (`tb_8bw/check_keys.py`); every data file is found by the IDE's own
+  are ignored (`tb_8bw/check_keys.py`); a 32-character line followed by CR gives one row
+  break, not two (`tb_8bw/check_wrap.py`, see "Terminal" below); every data file is found by the IDE's own
   dependency scan (`tb_8bw/check_ide_deps.py`, also run by `sync.sh check`).
 - The IDE's own toolchain (its Verilator 4.205 front end and its HDL
   WebAssembly simulator, run headless in Node with randomised power-up state):
@@ -134,6 +135,16 @@ design.
   byte-identical output. The IDE in a browser is not reachable from the
   build environment; a first run there by the repository owner showed typing,
   LIST and NEW working, and the Shift-key problem above was found from it.
+
+## Terminal
+
+`signetics_term.v` is 32 columns wide. It moves to the next row after drawing column 31
+and a CR starts yet another row, so a line of exactly 32 characters followed by CR (every
+row of the Mandelbrot picture, BASIC line 830 of the showcase) used to leave a blank row.
+`mc14500_top.v` v0.7 drops a CR that directly follows a character drawn in column 31, the
+deferred wrap of a real terminal. The terminal module, the BASIC programs and the ROM are
+unchanged. The serial output of the board still contains the CR LF; only the display
+differs.
 
 ## Licence
 
