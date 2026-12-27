@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
  * https://github.com/VinCBR900/misc-computers/tree/main/mc14500_8bitworkshop
  * ============================================================================
- * mc14500_top.v -- v0.6
+ * mc14500_top.v -- v0.7
  *
  * 8bitworkshop (https://8bitworkshop.com, Verilog platform) top level for the
  * MC14500 "computer" (89Mods/misc-computers, MC14500/VerilogImpl/computer)
@@ -62,6 +62,14 @@
  *   drops, so one key is queued exactly once.
  *
  * HISTORY
+ *   v0.7 -- a CR that follows a character drawn in the last column (31) is not sent
+ *           to the terminal. The Mango One terminal wraps to the next row after
+ *           column 31 and then starts yet another row on CR, so a 32-character
+ *           line (every row of the Mandelbrot picture, BASIC line 830) was followed
+ *           by a blank row. Real terminals defer the wrap in this case; the filter
+ *           does the same between the TX FIFO and the terminal, so signetics_term.v
+ *           stays as published (CC0) and the BASIC programs are unchanged. Previous
+ *           version kept in archive/mc14500_top_v0.6.v.
  *   v0.6 -- $readmemh calls take literal file names again. The IDE finds a
  *           design's data files by scanning for a $readmemh call whose first
  *           argument is a quoted literal (toolmeta.ts, VERILOG_INCLUDE_PATTERNS);
@@ -326,9 +334,30 @@ module mc14500_top(clk, reset, hsync, vsync, rgb, keycode, keystrobe);
   wire tf_pop = tready && !tf_empty && !te;
   char_fifo txfifo(.clk(clk), .reset(reset), .push(tx_new), .din(tx_data),
                    .pop(tf_pop), .dout(tf_dout), .empty(tf_empty));
+  // Deferred wrap (v0.7): the terminal moves to the next row after drawing column
+  // 31 and a following CR would move down once more. `twrap` is set by a printable
+  // character drawn in column 31 (`tcol` mirrors the terminal's own column) and
+  // makes the next CR vanish. Other control codes (LF) leave it alone.
+  reg [4:0] tcol;
+  reg twrap;
+  wire [7:0] tf_ch = tf_dout & 8'h7f;
+  wire tf_cr = (tf_ch == 8'd13);
+  wire tf_prt = (tf_ch >= 8'd32);
   always @(posedge clk) begin
-    te <= tf_pop && !reset;
-    if (tf_pop) ti <= tf_dout & 8'h7f;
+    te <= tf_pop && !reset && !(tf_cr && twrap);
+    if (tf_pop) ti <= tf_ch;
+    if (reset) begin
+      tcol <= 5'd0;
+      twrap <= 1'b0;
+    end else if (tf_pop) begin
+      if (tf_cr) begin
+        tcol <= 5'd0;
+        twrap <= 1'b0;
+      end else if (tf_prt) begin
+        tcol <= tcol + 5'd1;
+        twrap <= (tcol == 5'd31);
+      end
+    end
   end
 
   // ---- keyboard -> board RX ------------------------------------------------

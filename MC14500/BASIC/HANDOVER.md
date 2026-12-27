@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC port — handover (v3.9, interpreter V1.7)
+# MC14500 Tiny BASIC port — handover (v3.10, interpreter V1.7)
 
 Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -10,12 +10,20 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.8.md`, `archive/HANDOVER_v3.7.md`, `archive/HANDOVER_v3.6.md`, `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.9.md`, `archive/HANDOVER_v3.8.md`, `archive/HANDOVER_v3.7.md`, `archive/HANDOVER_v3.6.md`, `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
 
 ## Status in one line
+
+**v3.10: 8bitworkshop top `mc14500_top.v` v0.7 drops a CR that follows a character in terminal
+column 31** (the 32-column terminal wraps by itself, so each 32-character Mandelbrot row
+of the showcase, BASIC line 830, was followed by a blank row). No BASIC, ROM or other
+Verilog change; new check `tb_8bw/check_wrap.py` v1.0 (fails on v0.6, passes on v0.7),
+`check.py` v1.2. The showcase RAM image `ram_pbasic.hex` is built by `mk_8bw_ram.py`
+from the interpreter tests' image builder (line format `lo hi L text CR`), not by
+`sim14500 --bas`, and matches `pbasic_showcase.bas` line for line.
 
 **v3.9 (documentation and tools only; the interpreter is still V1.7, 19,668 B): size and
 speed optimisation is closed, and the differences between the Verilog model, the KiCad
@@ -740,13 +748,13 @@ link the IDE reads for the main file. Import URL:
 (the sandbox cannot reach the site; Vincent ran the page: typing, LIST and NEW
 worked and exposed the keyboard problem in finding 5).
 
-Parts: `mc14500_top.v` v0.6 (top; `uart_tx_capture`, `char_fifo`, `uart_rx_gen`,
+Parts: `mc14500_top.v` v0.7 (top; `uart_tx_capture`, `char_fifo`, `uart_rx_gen`,
 keyboard shim with a 131072-clock warm-up, control-code filter, upper-case
 conversion `UPPER=1`, showcase preload),
 Mango One's `hvsync_generator.v`, `font_cp437_8x8.v`, `signetics_term.v` (CC0),
 `mcbasic.hex` (production ROM), `mcbasic_demo.hex` (demo ROM loaded by the
 project), `ram_pbasic.hex` / `ram_features.hex` (RAM preload images), `tb_8bw/` (plain-Verilator wrapper `sim_top.v`,
-driver `sim_8bw.cpp`, `build.sh`, `check.py`), `README.md`.
+driver `sim_8bw.cpp`, `build.sh`, `check.py`, `check_wrap.py`), `README.md`.
 
 Findings worth keeping:
 1. The IDE does NOT simulate with Verilator 5. It runs Verilator 4.205 (WASM)
