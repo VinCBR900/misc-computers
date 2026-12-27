@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Speed passes -- interpreter v1.2 to v1.6
+# Speed passes -- interpreter v1.2 to v1.7
 
 Goal: fewer executed instructions (4 clocks each) without touching the Verilog.
 Measured on the demo build with the `BASIC/optimisation/` programs; clocks are
@@ -356,3 +356,23 @@ Candidates, estimates and not built:
   every `(`.
 - Size: the inline `incip` copy is 149 bytes, 65 of them the rarely taken carry
   branch; a shared tail would save about 14 bytes a site.
+
+## v1.7: partial `dr` loads and `callslo`
+
+Same method (C simulator, demo build, output identical to v1.6 on all four programs).
+The shortened `ldi dr` loads and the dropped high-byte stores are instructions that no
+longer run, and `ldi dr` is executed at almost every jump:
+
+| step | loop_baseline | mandel_1point | loop after 20 lines | showcase row | ROM |
+|---|---|---|---|---|---|
+| v1.6 (merged, PR #11) | 1,680,320 | 8,961,768 | 2,281,080 | 233,332,948 | 19,988 B |
+| `dr` + `callslo` (**v1.7**) | **1,664,536 (-0.9%)** | **8,883,732 (-0.9%)** | **2,260,336 (-0.9%)** | **231,452,148 (-0.8%)** | **19,668 B** |
+
+The saving is small: a shortened load still costs one instruction per remaining store.
+The build before the banner change measured 1,657,164 / 8,855,880 / 2,250,964 / 230,794,340 (-1.4% / -1.2%
+/ -1.3% / -1.1%): the numbers move by about 0.4% with the layout, because which sites
+share a page (`callhi`, `callslo`) and which `dr` loads qualify depends on the addresses.
+
+The `at_par` copy-loop variant (-571 B) runs the Mandelbrot point 12.4% slower and the
+showcase row 8.1% slower (details in `size_report.md`), so it stays unrolled.
+

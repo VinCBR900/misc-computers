@@ -1,5 +1,5 @@
 ; Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-; mcbasic.asm -- v1.6
+; mcbasic.asm -- v1.7
 ; MC14500 Tiny BASIC. Assemble from the ASM directory:
 ;     asm14500 interp/mcbasic.asm        (the C assembler, ASM/asm14500.c; the ROM is interp/mcbasic.bin,
 ;                                         the listing interp/mcbasic.lst)
@@ -8,7 +8,7 @@
 ; https://github.com/VinCBR900/65c02-Tiny-BASIC
 ; 
 ; Usage: serial terminal on the UART (UART_rx = I/O 10). After reset it prints
-; the banner "MC14500 pBASIC V1.6" and then the prompt "> ".
+; the banner "MC14500 pBASIC V1.7" and then the prompt "> ".
 ; A line is echoed as typed (CR ends it; the buffer holds 40 characters, extra
 ; ones are ignored; no backspace). A line starting with a number is stored in
 ; the program (see below); any other line is executed at once. Statements are
@@ -265,6 +265,21 @@
 ;              loop test needs its own jump either way) and a skipped block of at least
 ;              36 bytes leaves no room for the one-instruction "skz" skip or an "oen"
 ;              gated block (only sto/stoc are gated; str, nopo, jmp are not).
+;
+;   v1.7 -- assembler pass (ROM 19,988 -> 19,668 bytes, -320 = -1.6%; the loop benchmark runs
+;           0.9% fewer clocks, the Mandelbrot point 0.9%, the showcase row 0.8%; output identical,
+;           tools/regress.sh 29/29). The only change to this source is the banner V1.7. The
+;           Verilog is unchanged.
+;           1. asm14500 v1.1 "dr": an "ldi dr,X" is assembled as only the shifts that change the
+;              jump register (it is a 16-bit shift register; DR is known after reset, after
+;              "ldi dr" and at the instruction after a jmp / call return), 15 -> 1..14 stores,
+;              or none when DR already holds X (-nodr assembles to 19,938 bytes: -270).
+;           2. asm14500 v1.1 "callslo": a "calls X,H,L" whose slot cell RAM[H] already holds the
+;              right high byte (same straight line, same 256-byte page, no callee that can
+;              rewrite the cell) skips the high-byte store (3 of 50 sites; the others are
+;              recursive slots or are separated by labels or a page boundary).
+;           (Measured and not done: at_par copy loops: -571 bytes, but the Mandelbrot point
+;           +12.4% clocks, the showcase row +8.1%; decimal printing is untouched.)
 
 T0LO equ 0
 T0HI equ 1
@@ -371,7 +386,7 @@ cv_lp:
 ; return through stale cells). IBUF is free until getline fills it. rset needs
 ; IEN = OEN = 1 (after `setup`), writes the current page (0) and clobbers RR, mar
 ; and dob. Keep the text in step with the version in the header.
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.6\r"
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.7\r"
 	calls pr_str,DSPH,DSPL
 
 ; main -- the read-eval loop; falls through the editor, run loop and error
