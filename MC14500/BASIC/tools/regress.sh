@@ -1,6 +1,6 @@
 #!/bin/bash
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# regress.sh -- v1.14
+# regress.sh -- v1.15
 # Usage: MC14500_ROOT=<MC14500 dir> regress.sh [outdir]
 #   Runs every validated test (see HANDOVER.md, "Tests") and compares the
 #   transmitted bytes (+hex mode) with the expected hex. Prints PASS/FAIL
@@ -13,6 +13,9 @@
 # Clobbers: build products next to each test source.
 #
 # History:
+#   v1.15 -- 29 tests: added sim_bas (tools/simbascheck.py: sim14500 --bas preload of a BASIC
+#           text file against the interpreter's program store format; sim14500 v1.4 fixed
+#           lines being stored without the length byte). Old version in archive/regress_v1.14.sh.
 #   v1.14 -- 28 tests: added asm_opt (tools/asmoptcheck.py: assembler options, the RR lint,
 #           Tholin's programs built every way, differential fuzz; always runs on the C simulator
 #           sim14500, built with gcc when missing). Old version in archive/regress_v1.13.sh.
@@ -81,6 +84,8 @@ if [ "$got" == "$exp" ]; then echo "PASS rset_test"; pass=$((pass+1)); else echo
 if "$PY" "$HERE/rsetcheck.py" >"$OUT/rset_errors.out" 2>&1; then echo "PASS rset_errors"; pass=$((pass+1)); else echo "FAIL rset_errors (see $OUT/rset_errors.out)"; fail=$((fail+1)); fi
 # asm_opt: assembler options / lint / Tholin's programs / fuzz (needs asm14500, gcc or sim14500)
 if "$PY" "$HERE/asmoptcheck.py" "$MC14500_ROOT" >"$OUT/asm_opt.out" 2>&1; then echo "PASS asm_opt"; pass=$((pass+1)); else echo "FAIL asm_opt (see $OUT/asm_opt.out)"; fail=$((fail+1)); fi
+# sim_bas: sim14500 --bas preload against the interpreter (needs asm14500, gcc)
+if "$PY" "$HERE/simbascheck.py" "$MC14500_ROOT" >"$OUT/sim_bas.out" 2>&1; then echo "PASS sim_bas"; pass=$((pass+1)); else echo "FAIL sim_bas (see $OUT/sim_bas.out)"; fail=$((fail+1)); fi
 # interpreter: typed lines in, full transcript out, against the Python model
 # interp NAME SET ASM [IDLECLKS] [+ram=file]
 interp() {

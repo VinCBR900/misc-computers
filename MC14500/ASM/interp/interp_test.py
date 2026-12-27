@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# interp_test.py -- v1.13
+# interp_test.py -- v1.14
 # Usage:
 #   python3 interp_test.py [set] rx       serial input as hex (for +rxhex=)
 #   python3 interp_test.py [set] expect   expected serial output as hex bytes
@@ -24,6 +24,7 @@
 # An error prints CR LF "!" code CR LF and stops a running program.
 #
 # History:
+#   v1.14 -- banner V1.7 (mcbasic v1.7: assembler pass, no behaviour change). Old version in archive/.
 #   v1.13 -- banner V1.6 and LIST of mcbasic v1.6: LIST does not save the interpreter
 #           pointer, so a LIST inside a running program ends the run like END (a
 #           KNOWN LIMITATION of the interpreter). The prog case "10 LIST ..." is
@@ -64,7 +65,7 @@
 import sys
 
 M = 0xFFFF
-BANNER = "MC14500 pBASIC V1.6"   # printed by mcbasic.asm after reset; keep in step
+BANNER = "MC14500 pBASIC V1.7"   # printed by mcbasic.asm after reset; keep in step
 STORE = 1792          # bytes of program store (pages 1-7)
 
 IMM = [

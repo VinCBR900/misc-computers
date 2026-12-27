@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# asmoptcheck.py -- v1.0
+# asmoptcheck.py -- v1.1
 #
 # Usage: python3 asmoptcheck.py [<MC14500 dir>]      (default: env MC14500_ROOT)
 #   Checks of the assembler (asm14500) features that the board-level tests do not cover:
-#     options   -help, an unknown option, -noopt/-nocallhi/-noregs/-nortn all assemble,
-#               the optimised ROM is not larger than the -noopt one, the .lst header,
-#               -verbose gives a longer listing
+#     options   -help, an unknown option, -noopt/-nocallhi/-noregs/-nortn/-nodr all assemble,
+#               the optimised ROM is not larger than the -noopt one, the .lst header
+#               and options line, -verbose gives a longer listing
+#     dr        a second "jz t" to the same label loses its dr load (15 bytes) and the
+#               "Optimisation dr" report line appears; -nodr has neither
+#     callshi   three "calls S,SH,SL" in one page: the 2nd and 3rd become callslo (16 bytes or
+#               more each) and the "Optimisation callshi" line appears; with a routine in between
+#               that calls S itself none is shortened; a hand-written callslo that cannot be
+#               proven warns; -nocallhi and -noopt leave all calls in full
 #     lint      the "sti assumes RR=1" warning: raised after a call return, not after
 #               ldmi / a label reached by jmp, silenced by -nolint or by "ldi rr,1";
 #               no warning for any program in the repository
@@ -15,7 +21,7 @@
 #               with the code shifted by 0..3 bytes (mul: the printed products are also
 #               checked against Python's arithmetic; the others: the output common to
 #               all builds, as they are cut off at a fixed clock count)
-#     fuzz      fuzz_asmopt.py, 12 random programs (callhi and regs), also with the
+#     fuzz      fuzz_asmopt.py, 12 random programs (callhi, regs, dr, slots), also with the
 #               simulator option --rtnskip (RTN skips the next instruction, as on a real
 #               MC14500B)
 # Needs: asm14500 (env ASMEXE, default <MC14500 dir>/../asm14500, built from
@@ -25,6 +31,8 @@
 # Clobbers: nothing outside a temporary directory.
 #
 # History:
+#   v1.1 -- asm14500 v1.1: header check, -nodr in the option and Tholin matrices, the dr and callshi
+#           checks, the fuzz covers the dr and slots modes. Old version in archive/asmoptcheck_v1.0.py.
 #   v1.0 -- initial version.
 import os, re, shutil, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -79,18 +87,48 @@ def main():
         check('options: unknown option rejected', r.returncode == 1 and 'Error' in r.stdout)
         sizes = {}
         for tag, fl in (('default', []), ('-noopt', ['-noopt']), ('-nocallhi', ['-nocallhi']),
-                        ('-noregs', ['-noregs']), ('-nortn', ['-nortn'])):
+                        ('-noregs', ['-noregs']), ('-nortn', ['-nortn']), ('-nodr', ['-nodr'])):
             rc, out, sz = asm(tmp, 'h.asm', fl)
             sizes[tag] = sz
             check('options: ' + tag + ' assembles', rc == 0 and sz is not None and 'rror' not in out)
         check('options: optimised ROM not larger than -noopt', sizes['default'] <= sizes['-noopt'])
         asm(tmp, 'h.asm', [])
         lst = open(os.path.join(tmp, 'h.lst')).read()
-        check('options: listing header', lst.startswith('; MC14500 assembler asm14500 v1.0 -- listing of h.asm') and '; ROM image:' in lst and '\nSymbols:\n' in lst)
+        check('options: listing header', lst.startswith('; MC14500 assembler asm14500 v1.1 -- listing of h.asm') and '; ROM image:' in lst and '\nSymbols:\n' in lst and 'dr=on' in lst.split('\n')[1])
         n1 = len(lst.split('\n'))
         asm(tmp, 'h.asm', ['-verbose'])
         n2 = len(open(os.path.join(tmp, 'h.lst')).read().split('\n'))
         check('options: -verbose lengthens the listing', n2 > n1, f'{n1} vs {n2} lines')
+
+        # ---- dr ----------------------------------------------------------------------
+        open(os.path.join(tmp, 'd.asm'), 'w').write(
+            'start:\n\tsetup\n\tpage 0\n\tloda 20\n\teqli dia,0\n\tjz t\n\tloda 21\n\teqli dia,0\n\tjz t\n\tldmi 22,1\nt:\n\tjmp t\n')
+        rc1, out1, s1 = asm(tmp, 'd.asm', [])
+        rc2, out2, s2 = asm(tmp, 'd.asm', ['-nodr'])
+        check('dr: a second jz to the same label loses its dr load', rc1 == 0 and rc2 == 0 and s1 is not None and s2 is not None and s2 - s1 >= 15
+              and 'Optimisation dr:' in out1 and 'Optimisation dr:' not in out2, f'{s1} vs {s2}: {out1[-200:]}')
+        rc3, out3, s3 = asm(tmp, 'd.asm', ['-noopt'])
+        check('dr: -noopt has no dr report', rc3 == 0 and 'Optimisation dr' not in out3)
+
+        # ---- callshi (calls -> callslo) ---------------------------------------------------
+        hdr = 'SH equ 60\nSL equ 61\nTH equ 62\nTL equ 63\nstart:\n\tsetup\n\tpage 0\n'
+        open(os.path.join(tmp, 'c.asm'), 'w').write(hdr +
+            '\tcalls S,SH,SL\n\tcalls S,SH,SL\n\tcalls S,SH,SL\nhalt:\n\tjmp halt\nS:\n\treturn SH,SL\n')
+        rc1, out1, s1 = asm(tmp, 'c.asm', [])
+        rc2, out2, s2 = asm(tmp, 'c.asm', ['-nocallhi'])
+        rc3, out3, s3 = asm(tmp, 'c.asm', ['-noopt'])
+        check('callshi: 2nd and 3rd calls of a slot become callslo', rc1 == 0 and s1 is not None and s2 is not None and s2 - s1 >= 32
+              and 'callshi: 2 of 3 calls sites' in out1 and '-> callslo' in out1, f'{s1} vs {s2}: {out1[-300:]}')
+        check('callshi: -nocallhi and -noopt keep them in full', rc2 == 0 and rc3 == 0 and 'callshi' not in out2 and 'callshi' not in out3)
+        open(os.path.join(tmp, 'c.asm'), 'w').write(hdr +
+            '\tcalls S,SH,SL\n\tcalls T,TH,TL\n\tcalls S,SH,SL\nhalt:\n\tjmp halt\nS:\n\treturn SH,SL\nT:\n\tcalls S,SH,SL\n\treturn TH,TL\n')
+        rc1, out1, s1 = asm(tmp, 'c.asm', [])
+        rc2, out2, s2 = asm(tmp, 'c.asm', ['-nocallhi'])
+        check('callshi: a routine in between that calls the slot itself blocks it', rc1 == 0 and s1 == s2 and 'callslo' not in out1, f'{s1} vs {s2}: {out1[-300:]}')
+        open(os.path.join(tmp, 'c.asm'), 'w').write(hdr +
+            '\tcallslo S,SH,SL\nhalt:\n\tjmp halt\nS:\n\treturn SH,SL\n')
+        rc1, out1, s1 = asm(tmp, 'c.asm', [])
+        check('callshi: a hand-written callslo that cannot be proven warns', rc1 == 0 and 'Warning on line 8: callslo, but RAM[60] is not known' in out1, out1[-300:])
 
         # ---- lint ---------------------------------------------------------------------
         def lint_case(name, body, expect, flags=()):
@@ -128,7 +166,7 @@ def main():
 
         # ---- Tholin's programs on the simulator -----------------------------------------
         modes = [('default', []), ('-noopt', ['-noopt']), ('-nocallhi', ['-nocallhi']),
-                 ('-noregs', ['-noregs']), ('-nortn', ['-nortn'])]
+                 ('-noregs', ['-noregs']), ('-nortn', ['-nortn']), ('-nodr', ['-nodr'])]
         for prog, clk in (('hellorld', 200000), ('13_hellorlds_advanced', 12000000), ('mul', 20000000), ('mandelbrot', 60000000)):
             outs = {}
             for pad in (0, 1, 2, 3):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# marlint.py -- v1.2
+# marlint.py -- v1.3
 #
 # Usage: python3 marlint.py <file.asm> [macros.txt]
 #   Static check of the register-reuse assumptions in the interpreter source:
@@ -27,6 +27,8 @@
 # Clobbers: nothing.
 #
 # History:
+#   v1.3 -- `callslo` (calls without the RAM[H] high-byte store, macros.txt; the assembler emits it
+#           by itself) is a call like calls. Old version in archive/marlint_v1.2.py.
 #   v1.2 -- `calllo` (call without the RAM[255] store, macros.txt v1.6; the assembler
 #           emits it by itself) is a call like call/callb/calls. Old version in archive/.
 #   v1.1 -- `calls` (call with a private return slot) is a call like call/callb.
@@ -37,7 +39,7 @@ import re, sys, os
 MAR_SET_ARG = {'loda': 0, 'lodb': 0, 'str': 0}       # with an operand
 BARE_MAR_USE = ('loda', 'lodb', 'str')
 TERMINAL = ('return', 'returnb', 'leave', 'end')
-CLOBBER_ALL = ('call', 'calllo', 'callb', 'calls', 'enter')
+CLOBBER_ALL = ('call', 'calllo', 'callb', 'calls', 'callslo', 'enter')
 COND_JUMPS = ('jz', 'jnz', 'jc', 'jnc')
 
 def parse(path):
@@ -149,7 +151,7 @@ def main():
     asm = sys.argv[1]
     macros = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(asm)), '..', 'macros.txt')
     items, labels, equs = parse(asm)
-    tabled = set(['ldi', 'ldmi', 'loda', 'lodb', 'str', 'tfr', 'cpw', 'ldr', 'ldr1', 'ldrc', 'call', 'calllo', 'callb', 'calls',
+    tabled = set(['ldi', 'ldmi', 'loda', 'lodb', 'str', 'tfr', 'cpw', 'ldr', 'ldr1', 'ldrc', 'call', 'calllo', 'callb', 'calls', 'callslo',
                   'enter', 'return', 'returnb', 'leave', 'jmp', 'jz', 'jnz', 'jc', 'jnc'])
     problems = []
     for bad in check_macros(macros, tabled):

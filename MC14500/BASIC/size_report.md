@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# Size passes -- interpreter v1.1 to v1.6 (macros.txt v1.5; v1.6 section at the end)
+# Size passes -- interpreter v1.1 to v1.7 (macros.txt v1.5 and `callslo`; v1.6 and v1.7 sections at the end)
 
 Goal: reduce the ROM image of `ASM/interp/mcbasic.asm` without touching the
 Verilog (the model stays 1970s-buildable 7400 hardware) and without changing
@@ -232,3 +232,57 @@ Not done, with estimates (see `HANDOVER.md`): the high byte of `calls` slots cou
 elided like `callhi` does for `call`; partial `dr` loads (about -212 B); a
 dataflow pass over labels; copy loops for `at_par`; division by 10 for decimal
 output (-250 to -350 B, slower).
+
+## v1.7: partial `dr` loads and `callslo` (assembler `asm14500.c` v1.1)
+
+The Verilog and the interpreter code are unchanged (only the banner reads V1.7). ROM
+19,988 B -> **19,668 B (-320 B, -1.6%)**, 13,100 B of the 32 KB free; regress 29/29 on
+Verilator and on the C simulator, expression and statement fuzz identical to the
+`-noopt` build of the same source, 8bitworkshop top-level checks pass.
+
+| step | ROM | change |
+|---|---|---|
+| v1.6 (merged, PR #11) | 19,988 B | |
+| `dr`: `ldi dr,X` shifts only the bits that change (123 loads shortened, 246 B) or is removed (5 loads, 75 B) | 19,700 B | -288 |
+| `callslo`: 3 of 50 `calls` sites skip the high-byte store (the five `prdig` calls of `prt16`: 17 B each before the other passes) | 19,668 B | -32 |
+
+The two steps overlap with each other and with callhi (a different layout moves which
+sites share a page): measured by switch on the v1.7 source, `-nodr` gives 19,938 B,
+`-nocallhi` 19,833 B, `-nodr -nocallhi` 20,150 B, `-noregs` 21,826 B (callhi and
+`callslo` only), `-nortn` 19,913 B and `-noopt` 22,183 B.
+
+Why `callslo` finds so little: a `calls` slot cell can only be proved unchanged when the
+routine entered cannot reach another `calls` of the same slot. The recursive group
+(`expr` -> `getrhs` -> `atom` -> `atom0`, each entered through its own slot) can, so none
+of its sites qualifies, and the leaf slots (`skipsp`, `crlf`, `pnum`, `findline`,
+`prt16`) are mostly separated from the previous call of the same slot by a label or a
+256-byte page boundary. The estimate in the v1.6 notes (-250 to -340 B) was for `call`
+sites of leaves; those are what `callhi` already does.
+
+`dr` is address dependent (the old and the new value of the jump register are both
+addresses), which a naive iteration cannot settle: the first design shortened almost no
+site and lost callhi sites in the churn. The shipped version only shortens a load against
+an address that is already final (or an exact match), requires a margin on the high bits
+of a forward target, and verifies the result against the final layout (4 rounds, no
+forbidden site on `mcbasic.asm`).
+
+### Measured, not done: `at_par` copy loops
+
+The unrolled save and restore of the five address pairs in `at_par` (`T2` and the four
+slot pairs of the recursive group, 10 bytes a level) replaced by a shared leaf
+`par_copy` (PSRC, PDST, PCNT cells; 8 bytes of slot cells copied in a loop, `T2` unrolled;
+the eight slot cells moved to 178..185 so that they are contiguous):
+
+| | ROM | loop_baseline | mandel_1point | showcase row |
+|---|---|---|---|---|
+| v1.7 | 19,668 B | 1,657,164 | 8,855,880 | 230,794,340 |
+| `at_par` copy loops | 19,097 B (-571) | 1,676,652 (+1.2%) | 9,951,900 (**+12.4%**) | 249,568,412 (+8.1%) |
+| slot cells moved only (unrolled copies kept) | 19,805 B (+137) | 1,676,032 (+1.1%) | 8,956,576 (+1.1%) | 232,944,976 (+0.9%) |
+
+(the v1.7 clocks in this table are from the build before the banner change; see
+`speed_report.md` for the final ones). The copy loops are 11% slower than the unrolled
+code on the Mandelbrot point for 708 B, and the relocation of the tuned slot cells costs
+137 B and 1% by itself, so the net saving of 571 B already includes that loss (a local
+search over the new cell block could win part of it back). Not done: the Mandelbrot point
+is the benchmark that matters most and it uses parentheses.
+

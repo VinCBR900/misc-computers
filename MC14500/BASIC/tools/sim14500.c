@@ -1,5 +1,5 @@
 /*
- * sim14500.c  --  MC14500 "computer" simulator  (v1.3, Dec 2026)
+ * sim14500.c  --  MC14500 "computer" simulator  (v1.4, Dec 2026)
  *
  * Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
  *
@@ -87,7 +87,9 @@
  * BASIC PROGRAM PRELOAD (--bas)
  *   For mcbasic.asm.  The file is parsed into the interpreter's program store
  *   format -- pages 1-7 of RAM ($0100-$07FF, 1792 bytes), each line stored as
- *   <number lo> <number hi> <text> <CR>, with the program-end pointer PE written
+ *   <number lo> <number hi> <L> <text> <CR> (L = text length + 2, the distance
+ *   from the L byte to the next line's header; a line costs its text + 4 bytes),
+ *   with the program-end pointer PE written
  *   to RAM[10]/RAM[11] -- the same image interp_test.py builds for the
  *   testbench's +ram=.  Unlike +ram= it works with the normal ROM: mcbasic.asm
  *   sets PE = $0100 at cold start (the "demo build", interp/mk_demo.py, exists
@@ -148,6 +150,15 @@
  *   - Piped or redirected stdin may use LF or CR LF line ends on both systems.
  *
  * VERSION HISTORY (Newest First)
+ *
+ * v1.4 -- FIXED: --bas wrote lines as <lo> <hi> <text> <CR>, without the length
+ *        byte L that mcbasic.asm has stored since v1.4 (<lo> <hi> <L> <text> <CR>,
+ *        L = text length + 2): the interpreter read the first character of every
+ *        line as L, so LIST showed "RINT" for "PRINT" and RUN ran off the rails.
+ *        Lines now carry L and are charged text + 4 bytes against the 1792-byte
+ *        store; a line over 253 characters is an error (L is one byte).  Checked
+ *        against typing the same lines (regress test sim_bas).
+ *        Old version in archive/sim14500_v1.3.c.
  *
  * v1.3 -- ADDED: --rtnskip (RTN also skips the next instruction, as on a real
  *        MC14500B), used to check the assembler's "rtn; nopo 0" mar loads.
@@ -518,9 +529,11 @@ static void load_bas(const char *fn) {
         if (!*p) bas_err(fn, ln, "empty line (a bare number deletes the line)");
         if (num <= last) bas_err(fn, ln, "line number not greater than the previous line's");
         n = strlen(p);
-        if (bas_len + 3 + (int)n > BAS_MAX) bas_err(fn, ln, "program store full (1792 bytes, $0100-$07FF)");
+        if (n + 2 > 255) bas_err(fn, ln, "line text longer than 253 characters (the length byte L is one byte)");
+        if (bas_len + 4 + (int)n > BAS_MAX) bas_err(fn, ln, "program store full (1792 bytes, $0100-$07FF)");
         bas_img[bas_len++] = (uint8_t)(num & 255);
         bas_img[bas_len++] = (uint8_t)(num >> 8);
+        bas_img[bas_len++] = (uint8_t)(n + 2);
         for (k = 0; k < n; k++) {
             unsigned char c = (unsigned char)p[k];
             if (c < 0x20 || c > 0x7E) bas_err(fn, ln, "character outside printable ASCII (tab?)");
