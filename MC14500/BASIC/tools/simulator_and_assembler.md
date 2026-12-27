@@ -2,16 +2,21 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 assembler and C simulator -- v1.1
+# MC14500 assembler and C simulator -- v1.2
 
 How to build and run the two tools that turn an MC14500 assembly program into a
 ROM image and run it without the Verilator model: the assembler `asm14500`
-(`MC14500/ASM/asm14500.c`, v1.0) and the instruction-level C simulator
-`sim14500` (`MC14500/BASIC/tools/sim14500.c`, v1.3). The instruction and macro
-reference is `MC14500/ASM/instructions.md` (v1.10); the interpreter that these
+(`MC14500/ASM/asm14500.c`, v1.1) and the instruction-level C simulator
+`sim14500` (`MC14500/BASIC/tools/sim14500.c`, v1.4). The instruction and macro
+reference is `MC14500/ASM/instructions.md` (v1.11); the interpreter that these
 tools were built to test is `MC14500/ASM/interp/mcbasic.asm`.
 
 History:
+- v1.2 -- simulator v1.4: `--bas` stores each line with the length byte L the interpreter has
+  used since mcbasic v1.4 (before, every preloaded line lost its first character); new check
+  `simbascheck.py` (regress test 29, `sim_bas`). Assembler v1.1: options `-nodr` (partial `dr` loads) and callhi for `calls` slots
+  (`callslo`); `asmoptcheck.py` v1.1 and `fuzz_asmopt.py` v1.2 cover them (fuzz modes dr and
+  slots). Old version archived as `archive/simulator_and_assembler_v1.1.md`.
 - v1.1 -- the assembler is the C program `asm14500` (replaces the Mono `asm.exe`):
   options, the optimisations (callhi, regs), the register-state lint, the listing
   with its Symbols section; the simulator has `--rtnskip`; `runsim_c.sh` passes
@@ -62,7 +67,7 @@ cd MC14500/ASM
   the extension replaced: `.bin`, `.txt`, `.lst`.
 - Options: `-verbose` (listing with every macro expanded), `-noopt` (no
   optimisation: the bytes of the original assembler), `-nocallhi`, `-noregs`,
-  `-nortn`, `-nolint`, `-help`. The optimisations (callhi, regs), the lint and the
+  `-nortn`, `-nodr`, `-nolint`, `-help`. The optimisations (callhi, regs, dr), the lint and the
   listing format are described in `instructions.md`, section "The assembler
   (asm14500)". Optimised sites and warnings are printed on the console as well.
 - It prints `Pass 1` ... `Pass 4` and any `rset` size lines. **An error stops
@@ -156,7 +161,7 @@ fewer bytes than an `ldmi` list, by exploiting the shift registers `mar` and
 `dob`:
 
 ```
-	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.6\r"    ; 22 cells, 208 bytes (ldmi: 396)
+	rset IPLO=IBUF, IPHI=0, IBUF="MC14500 pBASIC V1.7\r"    ; 22 cells, 208 bytes (ldmi: 396)
 ```
 
 It writes the page selected by the last `page`, needs IEN = OEN = 1, and clobbers
@@ -188,7 +193,7 @@ on the assembler side by `BASIC/tools/rsetcheck.py`.
    of every instruction (macros: recursively) to know each address.
 2. Expand macros until none are left.
 3. `ldi rr,N` and `sti N,X` become native instructions; the optimisers run (layout,
-   callhi, expansion and regs are repeated until the choices stop changing).
+   callhi, expansion, regs and dr are repeated until the choices stop changing).
 4. Encode the bytes and write `.lst`, `.bin` and `.txt`.
 
 ## 3. The C simulator `sim14500`
@@ -234,7 +239,7 @@ first). The program starts at address 0, as the board does after reset.
 | `--stats` | Print clock and instruction counts and the final register state at exit. |
 | `--load-addr N` | Load address of a `.bin` ROM. |
 | `--ram FILE` | Preload the 2 KB RAM from text hex in logical order (byte 0 = page 0 offset 0 ... byte 2047 = page 7 offset 255; `@addr` allowed): the testbench's `+ram=`. |
-| `--bas FILE` | Preload a BASIC program (one numbered line per line) into the interpreter's program store; applied at the first serial poll, so the ordinary ROM works. |
+| `--bas FILE` | Preload a BASIC program (one numbered line per line) into the interpreter's program store; applied at the first serial poll, so the ordinary ROM works. Each line is stored as `lo hi L text CR` (L = text length + 2) and costs its text + 4 bytes of the 1,792-byte store, exactly as typed lines do (v1.4 of the simulator; before, the L byte was missing). Lines may be longer than the 40-character input buffer (up to 253); the interpreter has no `REM` (the first letter selects the statement: `R` runs the program) and needs upper case: add `--upper` to type lower case at the console. |
 | `--ramdump FILE` | At exit write the RAM as 2,048 hex bytes, one per line (`+ramdump=`). |
 | `-w ADDR` / `-W ADDR` | Log every write to a logical RAM address (0..2047) / stop at the first write. Repeatable. |
 | `-m ADDR LEN` | Dump LEN RAM bytes from ADDR to stderr at exit (up to four). |
@@ -292,7 +297,8 @@ reference (it is the netlist); use it for a final run.
 | all validated tests (28) | `MC14500_ROOT=<MC14500 dir> bash BASIC/tools/regress.sh`; `RUNSIM=runsim_c.sh` for the C simulator |
 | the interpreter against its Python model | `ASM/interp/interp_test.py` (sets imm, prog, arith, paren, ask, stress, oom, show), run by `regress.sh` |
 | the `rset` directive | `test_pgms/rset_test.asm` (hardware) and `BASIC/tools/rsetcheck.py` (assembler errors, determinism, size) |
-| the assembler's options, optimisations and lint | `BASIC/tools/asmoptcheck.py` (options, lint cases, Tholin's programs built five ways, random programs `-noopt` against optimised, also with `--rtnskip`); `BASIC/tools/fuzz_asmopt.py` is its fuzzer (modes callhi / regs / both; env `SIMFLAGS`) |
+| the assembler's options, optimisations and lint | `BASIC/tools/asmoptcheck.py` (options, dr and callshi cases, lint cases, Tholin's programs built six ways, random programs `-noopt` against optimised, also with `--rtnskip`); `BASIC/tools/fuzz_asmopt.py` is its fuzzer (modes callhi / slots / regs / dr / both; env `SIMFLAGS`) |
+| `--bas` preload against the interpreter's store format | `BASIC/tools/simbascheck.py` (LIST gives back the showcase file, typed and preloaded programs behave the same, a line over 40 characters, a store filled to the last byte, the two refusals; regress test `sim_bas`) |
 | assemble and run in one step | `BASIC/tools/runsim_c.sh` (env `ASMFLAGS` = assembler options, `SIMFLAGS` = simulator options) |
 | arithmetic of the interpreter | `BASIC/tools/arithcheck.py` (`*`, `+`, `-` against Python on 1,225+ pairs each) |
 | a rewritten macro against its original | `BASIC/tools/macrocheck.py` (exhaustive over the operand values) |
