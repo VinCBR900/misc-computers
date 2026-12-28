@@ -1,5 +1,5 @@
 /*
- * asm14500.c -- v1.1 (Dec 2026)
+ * asm14500.c -- v1.2 (Dec 2026)
  *
  * MC14500 assembler: a single-file C port of Program.cs v1.2 (the C# assembler
  * TholinStuff.MC14500ASM), for compiling with gcc, clang or TCC on Windows/Linux.
@@ -135,10 +135,15 @@
  *     "Unhandled Exception: ..." on stderr and exits with status 1, as mono does;
  *   - text outside the ASCII range is handled as plain bytes (only rset strings and
  *     'c' literals are decoded as UTF-8), and the first line of the listing names this
- *     program ("; MC14500 assembler asm14500 v1.1 -- listing of ...") instead of v1.2; the
+ *     program ("; MC14500 assembler asm14500 v1.2 -- listing of ...") instead of v1.2; the
  *     dr optimisation and its report exist only here (-nodr gives the C# bytes).
  *
  * VERSION HISTORY
+ *   v1.2 (Dec 2026) -- a macros.txt that is older than the assembler (no calllo or callslo
+ *           macro) is reported at start-up ("Error: macros.txt does not define 'callslo' ...",
+ *           exit status 1, -nocallhi or -noopt still work) instead of failing in pass 4 with
+ *           'Invalid expression' on a line the optimiser had rewritten. Bytes unchanged.
+ *           Old version in archive/asm14500_v1.1.c.txt.
  *   v1.1 (Dec 2026) -- partial dr loads (-nodr switch); "Optimisation dr" report line and
  *           per-site notes; listing options line gains dr=; the layout iteration damps
  *           sites whose decisions keep changing. callhi also for the private return slots:
@@ -158,7 +163,7 @@
 #include <ctype.h>
 #include <stdint.h>
 
-#define VERSION "v1.1"         /* this program, as shown in the listing header */
+#define VERSION "v1.2"         /* this program, as shown in the listing header */
 #define MAX_ROM     65535      /* largest ROM image the C# program could write */
 
 /* ------------------------------------------------------------------------- */
@@ -936,6 +941,32 @@ static Macro *find_macro(const Tok2 *t) {
     for (; i >= 0; i = g_mac[i].hnext)
         if (macro_matches(&g_mac[i], t)) return &g_mac[i];
     return NULL;
+}
+
+/*
+ * check_macros -- the call optimiser rewrites "call X" into "calllo X" and "calls X,H,L" into
+ *   "callslo X,H,L"; a macros.txt from before those macros existed makes pass 4 fail with
+ *   'Invalid expression' on the rewritten line. Looks both macros up once, right after macros.txt
+ *   is read, and says what is wrong. Only needed while the callhi optimisation is on.
+ *   In: nothing (macro table, g_optimise, g_optCallhi).  Out: 1 if all is well, 0 after a message.
+ *   Clobbers: nothing.
+ */
+static int check_macros(void) {
+    static const char *const probe[] = { "calllo X", "callslo X,Y,Z" };
+    static const char *const name[] = { "calllo", "callslo" };
+    int i;
+    if (!g_optimise || !g_optCallhi) return 1;
+    for (i = 0; i < 2; i++) {
+        Tok2 t;
+        tok2(probe[i], &t);
+        if (!find_macro(&t)) {
+            printf("Error: macros.txt does not define '%s', which the call optimiser of this assembler (%s) needs.\n"
+                   "       Your macros.txt is older than the assembler: copy the macros.txt of the same release\n"
+                   "       (MC14500/ASM/macros.txt) next to it, or assemble with -nocallhi.\n", name[i], VERSION);
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /*
@@ -3212,6 +3243,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     load_macros();
+    if (!check_macros()) return 1;
     assemble(src);
     return 0;
 }

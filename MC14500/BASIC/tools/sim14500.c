@@ -1,5 +1,5 @@
 /*
- * sim14500.c  --  MC14500 "computer" simulator  (v1.4, Dec 2026)
+ * sim14500.c  --  MC14500 "computer" simulator  (v1.5, Dec 2026)
  *
  * Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
  *
@@ -150,6 +150,12 @@
  *   - Piped or redirected stdin may use LF or CR LF line ends on both systems.
  *
  * VERSION HISTORY (Newest First)
+ *
+ * v1.5 -- FIXED: the command-line number parser (--maxcycles, --idleclks, -w, -m ...) no
+ *        longer calls strtoull, which the msvcrt that Tiny C Compiler links on Windows does
+ *        not have ("tcc: error: undefined symbol 'strtoull'"); it is a small 64-bit parser
+ *        with the same syntax (decimal, 0x hex, 0 octal), rejects bad or too large numbers,
+ *        and does not depend on the size of long. Old version in archive/sim14500_v1.4.c.
  *
  * v1.4 -- FIXED: --bas wrote lines as <lo> <hi> <text> <CR>, without the length
  *        byte L that mcbasic.asm has stored since v1.4 (<lo> <hi> <L> <text> <CR>,
@@ -587,9 +593,29 @@ static void usage(FILE *o) {
     "ROM text format: one hex byte per line (the assembler's .txt); not Intel HEX.\n", o);
 }
 
+/*
+ * num -- parse a command-line number: decimal, 0x hex or 0 octal, up to 64 bits (what strtoull
+ *   did; written out because Windows TCC has no strtoull).
+ *   In: text.  Out: the value; stops the program with "bad number" for an empty string, a bad
+ *   digit or a value above 2^64-1.  Clobbers: nothing.
+ */
 static unsigned long long num(const char *s) {
-    char *e; unsigned long long v = strtoull(s, &e, 0);
-    if (*s == 0 || *e) die("bad number", s);
+    unsigned long long v = 0;
+    unsigned base = 10;
+    const char *p = s;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
+    else if (p[0] == '0' && p[1]) { base = 8; p++; }
+    if (*p == 0) die("bad number", s);
+    for (; *p; p++) {
+        unsigned d;
+        if (*p >= '0' && *p <= '9') d = (unsigned)(*p - '0');
+        else if (*p >= 'a' && *p <= 'f') d = (unsigned)(*p - 'a') + 10u;
+        else if (*p >= 'A' && *p <= 'F') d = (unsigned)(*p - 'A') + 10u;
+        else d = 99u;
+        if (d >= base) die("bad number", s);
+        if (v > (~0ULL - d) / base) die("number too large", s);
+        v = v * base + d;
+    }
     return v;
 }
 
