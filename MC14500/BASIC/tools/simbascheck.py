@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# simbascheck.py -- v1.0
+# simbascheck.py -- v1.1
 #
 # Usage: python3 simbascheck.py [MC14500 dir]        (default: env MC14500_ROOT, else .)
 #   Checks the --bas option of sim14500 (preload of a BASIC text file into the interpreter's
@@ -8,13 +8,16 @@
 #   RUN must run it, a short program typed line by line and preloaded must LIST and RUN
 #   identically, a long line (over the 40-character
 #   input buffer) must be stored intact, a store filled to the last byte is accepted, one more
-#   line and a line over 253 characters are refused with an error.
+#   line and a line over 253 characters are refused with an error. Also the command-line number
+#   syntax (decimal, 0x hex, 0 octal; bad and oversized numbers refused).
 #   The assembler and the simulator are built when missing or older than their source
 #   ($CC $CFLAGS, default gcc -O2; env SIM14500 / ASMEXE name finished executables).
 # Outputs: PASS / FAIL lines; exit status 0 when all pass. Clobbers: nothing in the tree
 #   (works in a temporary directory; the executables next to the MC14500 dir may be rebuilt).
 #
 # History:
+#   v1.1 -- number option checks for sim14500 v1.5 (own parser instead of strtoull, which Windows TCC
+#           lacks). Old version in archive/simbascheck_v1.0.py.
 #   v1.0 -- initial version: added with sim14500 v1.4, which fixed --bas writing lines without
 #           the length byte L (every line lost its first character).
 import os, shlex, shutil, subprocess, sys, tempfile
@@ -112,6 +115,14 @@ def main():
         open(os.path.join(tmp, 'wide.bas'), 'w').write('10 PRINT "' + 'X' * 246 + '"\n')
         rc, out, err = sim(tmp, ['--bas', 'wide.bas', '--input', 'LIST'])
         check('--bas: a line over 253 characters is refused (L is one byte)', rc == 2 and '253' in err, repr(err[-200:]))
+        # ---- numbers on the command line (sim14500 v1.5: no strtoull) -----------------------------
+        for txt, want in (('0x1F', 'after 32 clocks'), ('31', 'after 32 clocks'), ('010', 'after 8 clocks')):
+            rc, out, err = sim(tmp, [], txt)
+            check('number option %s is read as %s' % (txt, want.split()[1]), rc == 0 and want in err, repr(err[-120:]))
+        rc, out, err = sim(tmp, [], '12x')
+        check('number option: a bad digit is refused', rc == 2 and 'bad number' in err, repr(err[-120:]))
+        rc, out, err = sim(tmp, [], '18446744073709551616')
+        check('number option: a value above 2^64-1 is refused', rc == 2 and 'too large' in err, repr(err[-120:]))
     print('simbascheck: %s' % ('all PASS' if not fails else '%d FAILED' % fails))
     return 1 if fails else 0
 

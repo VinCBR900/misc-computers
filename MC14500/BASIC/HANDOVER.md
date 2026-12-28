@@ -2,7 +2,7 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 Tiny BASIC port — handover (v3.10, interpreter V1.7)
+# MC14500 Tiny BASIC port — handover (v3.11, interpreter V1.7)
 
 Project: porting a Tiny BASIC interpreter (pBASIC
 style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
@@ -10,12 +10,21 @@ style, reference source `pBASIC65c02.asm`) to 89Mods' MC14500-based computer
 
 V1.0 of the interpreter is done and runs on the 8bitworkshop simulator's engine
 (section "8bitworkshop port"); the next phase is optimisation (sections near
-the end). This supersedes `archive/HANDOVER_v3.9.md`, `archive/HANDOVER_v3.8.md`, `archive/HANDOVER_v3.7.md`, `archive/HANDOVER_v3.6.md`, `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
+the end). This supersedes `archive/HANDOVER_v3.10.md`, `archive/HANDOVER_v3.9.md`, `archive/HANDOVER_v3.8.md`, `archive/HANDOVER_v3.7.md`, `archive/HANDOVER_v3.6.md`, `archive/HANDOVER_v3.5.md`, `archive/HANDOVER_v3.4.md`, `archive/HANDOVER_v3.3.md`, `archive/HANDOVER_v3.2.md`, `archive/HANDOVER_v3.1.md`, `archive/HANDOVER_v3.0.md`, `archive/HANDOVER_v2.4.md`
 and `archive/HANDOVER_v1.md` (kept for history). Everything marked
 "validated" was run in the Verilator model against the real assembled
 `.txt`, not reasoned by hand.
 
 ## Status in one line
+
+**v3.11: two Windows build/run problems found by the owner.** (1) `asm14500` v1.2 reports a
+`macros.txt` without `calllo` or `callslo` at start-up (exit 1; the old text was
+`Error on line 877: Invalid expression "prdig,prdgh,prdgl"` in pass 4, because the optimiser
+had rewritten `calls` into the missing macro `callslo`); the fix for the user is the current
+`macros.txt` next to the exe, `-nocallhi` also works. (2) `sim14500` v1.5 no longer calls
+`strtoull` (`tcc: error: undefined symbol 'strtoull'` on Windows); own 64-bit parser, tested
+against `strtoull` on 200,000 numbers. Bytes of every ROM unchanged (19,668 B). Checks:
+`asmoptcheck.py` v1.2 (stale macros), `simbascheck.py` v1.1 (number options).
 
 **v3.10: 8bitworkshop top `mc14500_top.v` v0.7 drops a CR that follows a character in terminal
 column 31** (the 32-column terminal wraps by itself, so each 32-character Mandelbrot row

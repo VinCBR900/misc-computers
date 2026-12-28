@@ -2,16 +2,22 @@
   Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
 -->
 
-# MC14500 assembler and C simulator -- v1.2
+# MC14500 assembler and C simulator -- v1.3
 
 How to build and run the two tools that turn an MC14500 assembly program into a
 ROM image and run it without the Verilator model: the assembler `asm14500`
-(`MC14500/ASM/asm14500.c`, v1.1) and the instruction-level C simulator
-`sim14500` (`MC14500/BASIC/tools/sim14500.c`, v1.4). The instruction and macro
+(`MC14500/ASM/asm14500.c`, v1.2) and the instruction-level C simulator
+`sim14500` (`MC14500/BASIC/tools/sim14500.c`, v1.5). The instruction and macro
 reference is `MC14500/ASM/instructions.md` (v1.11); the interpreter that these
 tools were built to test is `MC14500/ASM/interp/mcbasic.asm`.
 
 History:
+- v1.3 -- assembler v1.2: a `macros.txt` that is older than the assembler (no `calllo` or
+  `callslo` macro) is reported at start-up with exit status 1 instead of failing in pass 4 with
+  `Invalid expression` (`-nocallhi` / `-noopt` still work with an old file). Simulator v1.5: its own
+  64-bit number parser instead of `strtoull`, which the Windows `tcc` runtime lacks
+  (`undefined symbol 'strtoull'`). Checks: `asmoptcheck.py` v1.2, `simbascheck.py` v1.1.
+  Old version archived as `archive/simulator_and_assembler_v1.2.md`.
 - v1.2 -- simulator v1.4: `--bas` stores each line with the length byte L the interpreter has
   used since mcbasic v1.4 (before, every preloaded line lost its first character); new check
   `simbascheck.py` (regress test 29, `sim_bas`). Assembler v1.1: options `-nodr` (partial `dr` loads) and callhi for `calls` slots
@@ -62,7 +68,9 @@ cd MC14500/ASM
 ```
 
 - It must be started in the folder that holds `macros.txt` (it opens
-  `macros.txt` in the current directory), normally `MC14500/ASM`.
+  `macros.txt` in the current directory), normally `MC14500/ASM`. Use the `macros.txt` of the
+  same release as `asm14500.c` and `mcbasic.asm`; the optimiser rewrites call lines into the
+  macros `calllo` and `callslo`, and an old file without them is refused at start-up.
 - One source file per run. The three outputs are written next to the source with
   the extension replaced: `.bin`, `.txt`, `.lst`.
 - Options: `-verbose` (listing with every macro expanded), `-noopt` (no
@@ -74,7 +82,8 @@ cd MC14500/ASM
   the run with a message `Error on line N: ...` and a normal exit status (0), and
   writes no output files; a `.bin` left over from an earlier good run is still
   there.** Delete the outputs first (`runsim.sh` does) or look for the message.
-  A bad command line, a missing file or a malformed `macros.txt` exits with 1.
+  A bad command line, a missing file, a malformed `macros.txt` or a `macros.txt` older than
+  the assembler exits with 1.
 - The assembler does not limit the image to the board's size: the program
   counter is 15 bits wide, so the ROM is at most 32,768 bytes; a larger image
   assembles but cannot run.

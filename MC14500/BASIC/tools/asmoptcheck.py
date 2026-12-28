@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vincent Crabtree, licensed under the MIT License, see LICENSE
-# asmoptcheck.py -- v1.1
+# asmoptcheck.py -- v1.2
 #
 # Usage: python3 asmoptcheck.py [<MC14500 dir>]      (default: env MC14500_ROOT)
 #   Checks of the assembler (asm14500) features that the board-level tests do not cover:
@@ -31,6 +31,8 @@
 # Clobbers: nothing outside a temporary directory.
 #
 # History:
+#   v1.2 -- asm14500 v1.2: header check; a macros.txt without callslo is reported at start-up (and
+#           -nocallhi / -noopt still assemble with it). Old version in archive/asmoptcheck_v1.1.py.
 #   v1.1 -- asm14500 v1.1: header check, -nodr in the option and Tholin matrices, the dr and callshi
 #           checks, the fuzz covers the dr and slots modes. Old version in archive/asmoptcheck_v1.0.py.
 #   v1.0 -- initial version.
@@ -94,7 +96,7 @@ def main():
         check('options: optimised ROM not larger than -noopt', sizes['default'] <= sizes['-noopt'])
         asm(tmp, 'h.asm', [])
         lst = open(os.path.join(tmp, 'h.lst')).read()
-        check('options: listing header', lst.startswith('; MC14500 assembler asm14500 v1.1 -- listing of h.asm') and '; ROM image:' in lst and '\nSymbols:\n' in lst and 'dr=on' in lst.split('\n')[1])
+        check('options: listing header', lst.startswith('; MC14500 assembler asm14500 v1.2 -- listing of h.asm') and '; ROM image:' in lst and '\nSymbols:\n' in lst and 'dr=on' in lst.split('\n')[1])
         n1 = len(lst.split('\n'))
         asm(tmp, 'h.asm', ['-verbose'])
         n2 = len(open(os.path.join(tmp, 'h.lst')).read().split('\n'))
@@ -129,6 +131,17 @@ def main():
             '\tcallslo S,SH,SL\nhalt:\n\tjmp halt\nS:\n\treturn SH,SL\n')
         rc1, out1, s1 = asm(tmp, 'c.asm', [])
         check('callshi: a hand-written callslo that cannot be proven warns', rc1 == 0 and 'Warning on line 8: callslo, but RAM[60] is not known' in out1, out1[-300:])
+
+        # ---- a macros.txt older than the assembler (no callslo) ----------------------------------
+        stale = os.path.join(tmp, 'stale')
+        os.makedirs(stale, exist_ok=True)
+        shutil.copy(os.path.join(ROOT, 'ASM', 'archive', 'macros_pre_callslo.txt'), os.path.join(stale, 'macros.txt'))
+        open(os.path.join(stale, 'c.asm'), 'w').write(hdr + '\tcalls S,SH,SL\n\tcalls S,SH,SL\nhalt:\n\tjmp halt\nS:\n\treturn SH,SL\n')
+        rc1, out1, s1 = asm(stale, 'c.asm', [])
+        check('stale macros.txt: reported at start-up, no ROM', rc1 == 1 and s1 is None and "does not define 'callslo'" in out1 and 'Invalid expression' not in out1, out1[-300:])
+        rc2, out2, s2 = asm(stale, 'c.asm', ['-nocallhi'])
+        rc3, out3, s3 = asm(stale, 'c.asm', ['-noopt'])
+        check('stale macros.txt: -nocallhi and -noopt still assemble', rc2 == 0 and rc3 == 0 and s2 is not None and s3 is not None, out2[-200:] + out3[-200:])
 
         # ---- lint ---------------------------------------------------------------------
         def lint_case(name, body, expect, flags=()):
